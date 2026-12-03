@@ -6,6 +6,8 @@ import Dashboard from './pages/Dashboard'
 import Products from './pages/Products'
 import Billing from './pages/Billing'
 import Bills from './pages/Bills'
+import Settings from './pages/Settings'
+import { SettingsProvider } from './lib/settings'
 import Placeholder from './pages/Placeholder'
 
 export default function App() {
@@ -30,6 +32,7 @@ export default function App() {
   const ownerOnly = (el: JSX.Element) => (role === 'owner' ? el : <Navigate to="/" replace />)
 
   return (
+    <SettingsProvider>
     <Routes>
       <Route element={<Layout />}>
         <Route path="/" element={<Dashboard />} />
@@ -40,10 +43,11 @@ export default function App() {
         <Route path="/purchases" element={<Placeholder title="Purchases" step={5} />} />
         <Route path="/orders" element={<Placeholder title="Online orders" step={6} />} />
         <Route path="/reports" element={ownerOnly(<Placeholder title="Reports" step={7} />)} />
-        <Route path="/settings" element={ownerOnly(<Placeholder title="Settings" step={4} />)} />
+        <Route path="/settings" element={ownerOnly(<Settings />)} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
+    </SettingsProvider>
   )
 }
 

@@ -4,6 +4,7 @@ export type ProductInfo = {
   brand: string | null
   category: string | null
   hsn_code: string | null
+  gst_rate: number | null // null = automatic garment slab
 }
 
 export type Variant = {

@@ -3,6 +3,7 @@ import Modal from './Modal'
 import { Field, inputCls } from './Field'
 import { supabase } from '../lib/supabase'
 import { toPaise, toRupees, parseMoney } from '../lib/money'
+import { useSettings } from '../lib/settings'
 import type { Variant } from '../lib/types'
 
 export default function EditVariantModal({
@@ -13,8 +14,10 @@ export default function EditVariantModal({
     size: v.size, colour: v.colour, sku: v.sku, barcode: v.barcode,
     mrp: toRupees(v.mrp_paise), price: toRupees(v.selling_price_paise), cost: toRupees(cost),
     low: String(v.low_stock_level),
+    gst: v.products.gst_rate == null ? 'auto' : String(v.products.gst_rate),
   })
   const [busy, setBusy] = useState(false)
+  const { settings } = useSettings()
   const [error, setError] = useState('')
   const set = (k: keyof typeof f) => (e: ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value })
 
@@ -28,7 +31,7 @@ export default function EditVariantModal({
     setBusy(true)
     const { error: pe } = await supabase
       .from('products')
-      .update({ name: f.name.trim(), brand: f.brand.trim() || null, category: f.category.trim() || null, hsn_code: f.hsn.trim() || null })
+      .update({ name: f.name.trim(), brand: f.brand.trim() || null, category: f.category.trim() || null, hsn_code: f.hsn.trim() || null, gst_rate: f.gst === 'auto' ? null : Number(f.gst) })
       .eq('id', v.product_id)
     if (pe) { setBusy(false); return setError(pe.message) }
     const { error: ve } = await supabase.rpc('save_variant', {
@@ -52,6 +55,12 @@ export default function EditVariantModal({
           <Field label="Category"><input className={inputCls} value={f.category} onChange={set('category')} /></Field>
           <Field label="HSN code"><input className={inputCls} value={f.hsn} onChange={set('hsn')} /></Field>
         </div>
+        <Field label="GST rate" hint="Auto uses the garment slab (5% up to Rs 2,500 per piece, 18% above). Pick a fixed rate for items that do not follow that rule.">
+          <select className={inputCls} value={f.gst} onChange={(e) => setF({ ...f, gst: e.target.value })}>
+            <option value="auto">Auto (garment slab)</option>
+            {(settings?.allowed_gst_rates ?? [0, 5, 18, 40]).map((r) => <option key={r} value={String(r)}>{r}%</option>)}
+          </select>
+        </Field>
         <div className="grid gap-3 md:grid-cols-2">
           <Field label="Size"><input className={inputCls} value={f.size} onChange={set('size')} /></Field>
           <Field label="Colour"><input className={inputCls} value={f.colour} onChange={set('colour')} /></Field>

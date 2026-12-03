@@ -3,15 +3,17 @@ import Modal from './Modal'
 import { Field, inputCls } from './Field'
 import { supabase } from '../lib/supabase'
 import { toPaise, parseMoney } from '../lib/money'
+import { useSettings } from '../lib/settings'
 
 const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean)
 
 export default function NewProductModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [f, setF] = useState({
     name: '', brand: '', category: '', hsn: '', sizes: '', colours: '',
-    mrp: '', price: '', cost: '', stock: '0', low: '2',
+    mrp: '', price: '', cost: '', stock: '0', low: '2', gst: 'auto',
   })
   const [busy, setBusy] = useState(false)
+  const { settings } = useSettings()
   const [errors, setErrors] = useState<string[]>([])
   const set = (k: keyof typeof f) => (e: ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value })
 
@@ -35,6 +37,9 @@ export default function NewProductModal({ onClose, onDone }: { onClose: () => vo
     if (error) {
       setBusy(false)
       return setErrors([error.message])
+    }
+    if (f.gst !== 'auto') {
+      await supabase.from('products').update({ gst_rate: Number(f.gst) }).eq('id', pid as string)
     }
     const errs: string[] = []
     for (const s of sizes) {
@@ -62,6 +67,12 @@ export default function NewProductModal({ onClose, onDone }: { onClose: () => vo
           <Field label="Category"><input className={inputCls} value={f.category} onChange={set('category')} placeholder="Shirts" /></Field>
           <Field label="HSN code"><input className={inputCls} value={f.hsn} onChange={set('hsn')} placeholder="6205" /></Field>
         </div>
+        <Field label="GST rate" hint="Auto uses the garment slab (5% up to Rs 2,500 per piece, 18% above). Pick a fixed rate for items that do not follow that rule.">
+          <select className={inputCls} value={f.gst} onChange={(e) => setF({ ...f, gst: e.target.value })}>
+            <option value="auto">Auto (garment slab)</option>
+            {(settings?.allowed_gst_rates ?? [0, 5, 18, 40]).map((r) => <option key={r} value={String(r)}>{r}%</option>)}
+          </select>
+        </Field>
         <div className="grid gap-3 md:grid-cols-2">
           <Field label="Sizes (comma separated)" hint="Example: S, M, L, XL. Leave empty for no size.">
             <input className={inputCls} value={f.sizes} onChange={set('sizes')} placeholder="S, M, L" />

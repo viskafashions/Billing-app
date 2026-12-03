@@ -48,7 +48,7 @@ export default function Products() {
       const variants = await fetchPaged<Variant>((a, b) =>
         supabase
           .from('variants')
-          .select('*, products(id, name, brand, category, hsn_code)')
+          .select('*, products(id, name, brand, category, hsn_code, gst_rate)')
           .eq('active', true)
           .order('created_at', { ascending: false })
           .order('id')

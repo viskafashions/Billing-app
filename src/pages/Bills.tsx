@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { formatINR } from '../lib/money'
 import { inputCls } from '../components/Field'
+import InvoicePrint from '../components/InvoicePrint'
 
 type Sale = {
   id: string; invoice_no: string; sale_date: string; channel: string; customer_name: string | null
@@ -24,6 +25,7 @@ export default function Bills() {
   const [open, setOpen] = useState<string | null>(null)
   const [items, setItems] = useState<Item[]>([])
   const [pays, setPays] = useState<Pay[]>([])
+  const [printId, setPrintId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     const from = new Date(`${date}T00:00:00+05:30`)
@@ -75,6 +77,7 @@ export default function Bills() {
         {sales.length} bill(s). Sales total (cancelled bills excluded): <b>{formatINR(total)}</b>
       </p>
       {error && <p className="text-sm text-red-600">{error}</p>}
+      {printId && <InvoicePrint saleId={printId} onClose={() => setPrintId(null)} />}
 
       <div className="overflow-x-auto rounded border bg-white">
         <table className="w-full text-left text-sm">
@@ -125,6 +128,9 @@ export default function Bills() {
                         Paid by: {pays.map((p) => `${p.mode} ${formatINR(p.amount_paise)}`).join(', ') || '-'}
                       </p>
                       {s.status === 'cancelled' && <p className="text-xs text-red-700">Cancelled: {s.cancel_reason}</p>}
+                      <button onClick={() => setPrintId(s.id)} className="mr-2 mt-2 rounded border px-3 py-1 text-sm">
+                        Print / share
+                      </button>
                       {role === 'owner' && s.status === 'completed' && (
                         <button onClick={() => cancel(s)} className="mt-2 rounded border border-red-300 px-3 py-1 text-sm text-red-700">
                           Cancel bill
