@@ -1,0 +1,22 @@
+export type ProductInfo = {
+  id: string
+  name: string
+  brand: string | null
+  category: string | null
+  hsn_code: string | null
+}
+
+export type Variant = {
+  id: string
+  product_id: string
+  size: string
+  colour: string
+  sku: string
+  barcode: string
+  mrp_paise: number
+  selling_price_paise: number
+  stock: number
+  low_stock_level: number
+  active: boolean
+  products: ProductInfo
+}

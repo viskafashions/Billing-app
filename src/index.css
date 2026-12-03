@@ -1,0 +1,8 @@
+@import "tailwindcss";
+
+/* Barcode label sheet: hidden on screen, the only thing printed */
+#label-sheet { display: none; }
+@media print {
+  #root { display: none !important; }
+  #label-sheet { display: block !important; }
+}
