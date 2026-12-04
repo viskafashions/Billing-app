@@ -18,6 +18,7 @@ export default function ShopifyHistory() {
   const [total, setTotal] = useState(0)
   const [q, setQ] = useState('')
   const [err, setErr] = useState('')
+  const [impErr, setImpErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState('')
   const [note, setNote] = useState('')
@@ -35,7 +36,7 @@ export default function ShopifyHistory() {
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t) }, [load])
 
   const importAll = async () => {
-    setBusy(true); setNote(''); setErr('')
+    setBusy(true); setNote(''); setImpErr('')
     let cursor: string | null = null
     let n = 0
     try {
@@ -55,7 +56,7 @@ export default function ShopifyHistory() {
         cursor = r.cursor ?? null
       }
     } catch (e) {
-      setErr(`${(e as Error).message}. You can press the button again: orders already copied are not doubled, but it starts from the beginning.`)
+      setImpErr(`${(e as Error).message}. You can press the button again: orders already copied are not doubled, but it starts from the beginning.`)
       setProgress('')
     }
     setBusy(false)
@@ -77,6 +78,7 @@ export default function ShopifyHistory() {
         </button>
         {progress && <p className="text-sm text-gray-700">{progress}</p>}
         {note && <p className="rounded bg-amber-50 p-2 text-sm text-amber-900">{note}</p>}
+        {impErr && <p className="rounded bg-red-50 p-2 text-sm text-red-700">Copy failed: {impErr}</p>}
         {err && <p className="rounded bg-red-50 p-2 text-sm text-red-700">{err}</p>}
       </section>
       <input className={inputCls} placeholder="Search order no., customer name or phone" value={q} onChange={(e) => setQ(e.target.value)} />
