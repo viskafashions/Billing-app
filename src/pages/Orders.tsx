@@ -9,7 +9,7 @@ import NewOrderModal from '../components/NewOrderModal'
 import InvoicePrint from '../components/InvoicePrint'
 
 type Order = {
-  id: string; order_no: string; order_date: string; channel: string
+  id: string; order_no: string; order_date: string; channel: string; shopify_order_name: string | null
   customer_name: string; customer_phone: string; address: string; city: string | null; pincode: string | null; state_code: string
   payment_type: 'cod' | 'prepaid'; shipping_paise: number; courier: string | null; tracking_no: string | null
   status: string; cancel_reason: string | null; note: string | null; sale_id: string | null; cod_received_at: string | null
@@ -46,7 +46,7 @@ export default function Orders() {
     const { data, error: e } = await supabase
       .from('orders')
       .select(
-        'id, order_no, order_date, channel, customer_name, customer_phone, address, city, pincode, state_code, payment_type, shipping_paise, courier, tracking_no, status, cancel_reason, note, sale_id, cod_received_at, sales(invoice_no, total_paise), order_items(qty, variants(size, colour, products(name)))'
+        'id, order_no, order_date, channel, shopify_order_name, customer_name, customer_phone, address, city, pincode, state_code, payment_type, shipping_paise, courier, tracking_no, status, cancel_reason, note, sale_id, cod_received_at, sales(invoice_no, total_paise), order_items(qty, variants(size, colour, products(name)))'
       )
       .order('order_date', { ascending: false })
       .limit(300)
@@ -123,7 +123,7 @@ export default function Orders() {
             {shown.map((o) => (
               <Fragment key={o.id}>
                 <tr onClick={() => toggle(o)} className="cursor-pointer border-t hover:bg-gray-50">
-                  <td className="p-2 font-medium whitespace-nowrap">{o.order_no}</td>
+                  <td className="p-2 font-medium whitespace-nowrap">{o.order_no}{o.shopify_order_name && <div className="text-xs font-normal text-green-700">Shopify {o.shopify_order_name}</div>}</td>
                   <td className="p-2 whitespace-nowrap">{new Date(o.order_date).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}</td>
                   <td className="p-2">{o.customer_name}<div className="text-xs text-gray-500">{o.customer_phone}</div></td>
                   <td className="p-2 capitalize">{o.channel}</td>

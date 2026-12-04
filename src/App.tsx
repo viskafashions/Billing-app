@@ -12,6 +12,7 @@ import Purchases from './pages/Purchases'
 import Orders from './pages/Orders'
 import { SettingsProvider } from './lib/settings'
 import Reports from './pages/Reports'
+import Shopify from './pages/Shopify'
 
 export default function App() {
   const { session, role, loading } = useAuth()
@@ -45,6 +46,7 @@ export default function App() {
         <Route path="/customers" element={<Customers />} />
         <Route path="/purchases" element={ownerOnly(<Purchases />)} />
         <Route path="/orders" element={<Orders />} />
+        <Route path="/shopify" element={ownerOnly(<Shopify />)} />
         <Route path="/reports" element={ownerOnly(<Reports />)} />
         <Route path="/settings" element={ownerOnly(<Settings />)} />
         <Route path="*" element={<Navigate to="/" replace />} />

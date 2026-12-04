@@ -19,6 +19,7 @@ type Done = { invoice_no: string; total_paise: number; sale_id: string }
 type OrderInfo = {
   id: string; order_no: string; payment_type: 'cod' | 'prepaid'; state_code: string; channel: string
   customer_name: string; customer_phone: string; shipping_paise: number; items: { variant_id: string; qty: number }[]
+  external_total_paise: number | null; external_discount_paise: number | null; shopify_order_name: string | null
 }
 
 const emptyPay = { cash: '', upi: '', card: '', credit: '' }
@@ -102,7 +103,7 @@ export default function Billing() {
     ;(async () => {
       const o = await supabase
         .from('orders')
-        .select('id, order_no, status, sale_id, payment_type, state_code, channel, customer_name, customer_phone, shipping_paise')
+        .select('id, order_no, status, sale_id, payment_type, state_code, channel, customer_name, customer_phone, shipping_paise, external_total_paise, external_discount_paise, shopify_order_name')
         .eq('id', orderId)
         .maybeSingle()
       const it = await supabase.from('order_items').select('variant_id, qty').eq('order_id', orderId)
@@ -126,6 +127,8 @@ export default function Billing() {
     setChannel(order.channel)
     setPos(order.state_code)
     setShip(order.shipping_paise > 0 ? toRupees(order.shipping_paise) : '')
+    // Shopify order: start with the discount the customer already got on the website
+    if (order.external_discount_paise && order.external_discount_paise > 0) { setBdVal(toRupees(order.external_discount_paise)); setBdUnit('rs') }
   }, [order, catalog])
 
   useEffect(() => {
@@ -513,7 +516,15 @@ export default function Billing() {
             )}
             {order && (
               <div className="mb-2 space-y-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-2 text-xs text-indigo-900">
-                <div className="font-medium">Online order {order.order_no}</div>
+                <div className="font-medium">Online order {order.order_no}{order.shopify_order_name ? ` (Shopify ${order.shopify_order_name})` : ''}</div>
+                {order.external_total_paise !== null && (
+                  <p className={calc.total === order.external_total_paise ? 'font-medium text-green-800' : 'font-medium text-amber-800'}>
+                    The customer pays {formatINR(order.external_total_paise)} on Shopify. This invoice: {formatINR(calc.total)}.{' '}
+                    {calc.total === order.external_total_paise
+                      ? 'The totals match.'
+                      : `Difference ${formatINR(Math.abs(calc.total - order.external_total_paise))}. Adjust the bill discount (or shipping) so the invoice equals what the customer paid.`}
+                  </p>
+                )}
                 {order.payment_type === 'cod' ? (
                   <p>
                     Cash on delivery: the full amount is recorded as due from the customer until the courier pays you. Then use

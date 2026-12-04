@@ -1,0 +1,272 @@
+// Actions behind the "Shopify" page in the app, plus the stock push that runs every minute.
+// Turn "Verify JWT" OFF for this function: it checks for itself that the caller is the signed-in OWNER,
+// or that the request carries the SYNC_SECRET (the scheduled job; it may only run "process").
+import { db, fetchAll } from '../_shared/db.ts'
+import { gql, getToken } from '../_shared/shopify.ts'
+import { availableQty, safeEqual } from '../_shared/pure.ts'
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-sync-secret',
+}
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
+
+type Settings = { enabled: boolean; location_id: string | null }
+type SVariant = { id: string; sku: string; inventoryItem: { id: string; tracked: boolean } | null }
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors })
+  if (req.method !== 'POST') return json({ ok: false, error: 'POST only' }, 405)
+
+  // ----- who is calling? -----
+  const body = await req.json().catch(() => ({})) as { action?: string }
+  const action = body.action ?? ''
+  const secret = Deno.env.get('SYNC_SECRET') ?? ''
+  const given = req.headers.get('x-sync-secret') ?? ''
+  const isCron = !!secret && !!given && safeEqual(given, secret)
+  let isOwner = false
+  if (!isCron) {
+    const jwt = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '')
+    if (jwt) {
+      const { data } = await db.auth.getUser(jwt)
+      const uid = data?.user?.id
+      if (uid) {
+        const p = await db.from('profiles').select('role').eq('id', uid).maybeSingle()
+        isOwner = p.data?.role === 'owner'
+      }
+    }
+  }
+  if (!isOwner && !(isCron && action === 'process')) return json({ ok: false, error: 'Not allowed' }, 401)
+
+  try {
+    switch (action) {
+      case 'check': return json(await check())
+      case 'match': return json(await match())
+      case 'register-webhooks': return json(await registerWebhooks())
+      case 'push-all': return json(await pushAll())
+      case 'process': return json(await processQueue())
+      default: return json({ ok: false, error: 'Unknown action' })
+    }
+  } catch (e) {
+    const msg = (e as Error).message
+    await db.from('shopify_settings').update({ last_error: msg.slice(0, 500) }).eq('id', 1)
+    return json({ ok: false, error: msg })
+  }
+})
+
+async function settings(): Promise<Settings> {
+  const { data, error } = await db.from('shopify_settings').select('enabled, location_id').eq('id', 1).single()
+  if (error) throw new Error(`Run migration 0009 first (${error.message})`)
+  return data as Settings
+}
+
+// ---------- 1. Is the connection working? ----------
+async function check() {
+  const { scope } = await getToken()
+  const d = await gql<{
+    shop: { name: string; myshopifyDomain: string; currencyCode: string }
+    locations: { nodes: { id: string; name: string; isActive: boolean }[] }
+  }>(`{ shop { name myshopifyDomain currencyCode } locations(first: 20) { nodes { id name isActive } } }`)
+  const active = d.locations.nodes.filter((l) => l.isActive)
+  const st = await settings()
+  let locationId = st.location_id
+  if (!locationId && active.length === 1) {
+    locationId = active[0].id
+    await db.from('shopify_settings').update({ location_id: locationId, last_error: null }).eq('id', 1)
+  }
+  const have = scope.split(',').map((s) => s.trim())
+  const needed = ['read_orders', 'read_products', 'read_inventory', 'write_inventory', 'read_locations']
+  return {
+    ok: true, shop: d.shop.name, domain: d.shop.myshopifyDomain, currency: d.shop.currencyCode,
+    scopes: have, missingScopes: needed.filter((s) => !have.includes(s)),
+    locations: active, locationId,
+    note: !locationId && active.length > 1
+      ? 'You have more than one Shopify location. Put the right location id in shopify_settings.location_id (see the setup guide).'
+      : undefined,
+  }
+}
+
+// ---------- 2. Match our products to Shopify by SKU ----------
+async function match() {
+  const theirs: SVariant[] = []
+  let after: string | null = null
+  for (let page = 0; page < 200; page++) {
+    const d: { productVariants: { nodes: SVariant[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } } = await gql(
+      `query($after: String) { productVariants(first: 200, after: $after) { nodes { id sku inventoryItem { id tracked } } pageInfo { hasNextPage endCursor } } }`,
+      { after },
+    )
+    theirs.push(...d.productVariants.nodes)
+    if (!d.productVariants.pageInfo.hasNextPage) break
+    after = d.productVariants.pageInfo.endCursor
+  }
+
+  const ours = await fetchAll<{ id: string; sku: string; active: boolean }>('variants', 'id, sku, active', 'id')
+  const shopBySku = new Map<string, SVariant[]>()
+  let noSku = 0
+  for (const v of theirs) {
+    const k = (v.sku ?? '').trim().toLowerCase()
+    if (!k) { noSku++; continue }
+    shopBySku.set(k, [...(shopBySku.get(k) ?? []), v])
+  }
+
+  const rows: { variant_id: string; shopify_variant_id: string; inventory_item_id: string; tracked: boolean }[] = []
+  const unmatchedInApp: string[] = []
+  const duplicates: string[] = []
+  const untracked: string[] = []
+  const ourSkus = new Set<string>()
+  for (const v of ours) {
+    const k = v.sku.trim().toLowerCase()
+    ourSkus.add(k)
+    if (!v.active) continue
+    const hit = shopBySku.get(k)
+    if (!hit) { unmatchedInApp.push(v.sku); continue }
+    if (hit.length > 1) { duplicates.push(v.sku); continue }
+    const s = hit[0]
+    if (!s.inventoryItem) { unmatchedInApp.push(v.sku); continue }
+    if (!s.inventoryItem.tracked) untracked.push(v.sku)
+    rows.push({ variant_id: v.id, shopify_variant_id: s.id, inventory_item_id: s.inventoryItem.id, tracked: s.inventoryItem.tracked })
+  }
+  const unmatchedInShopify = [...shopBySku.entries()].filter(([k]) => !ourSkus.has(k)).map(([, v]) => v[0].sku)
+
+  for (let i = 0; i < rows.length; i += 200) {
+    const { error } = await db.from('shopify_variant_map').upsert(rows.slice(i, i + 200), { onConflict: 'variant_id' })
+    if (error) throw new Error(error.message)
+  }
+  // forget old matches that no longer hold
+  const keep = new Set(rows.map((r) => r.variant_id))
+  const old = await fetchAll<{ variant_id: string }>('shopify_variant_map', 'variant_id', 'variant_id')
+  const stale = old.map((o) => o.variant_id).filter((id) => !keep.has(id))
+  for (let i = 0; i < stale.length; i += 200) await db.from('shopify_variant_map').delete().in('variant_id', stale.slice(i, i + 200))
+
+  const report = {
+    at: new Date().toISOString(), matched: rows.length, shopify_variants: theirs.length, shopify_without_sku: noSku,
+    unmatched_in_app: unmatchedInApp.slice(0, 200), unmatched_in_app_count: unmatchedInApp.length,
+    unmatched_in_shopify: unmatchedInShopify.slice(0, 200), unmatched_in_shopify_count: unmatchedInShopify.length,
+    duplicates: duplicates.slice(0, 200), untracked: untracked.slice(0, 200), untracked_count: untracked.length,
+  }
+  await db.from('shopify_settings').update({ last_match_at: report.at, match_report: report, last_error: null }).eq('id', 1)
+  return { ok: true, ...report }
+}
+
+// ---------- 3. Ask Shopify to send us new and cancelled orders ----------
+async function registerWebhooks() {
+  const url = `${Deno.env.get('SUPABASE_URL')}/functions/v1/shopify-webhook`
+  const existing = await gql<{
+    webhookSubscriptions: { nodes: { id: string; topic: string; endpoint: { callbackUrl?: string } | null }[] }
+  }>(`{ webhookSubscriptions(first: 100) { nodes { id topic endpoint { __typename ... on WebhookHttpEndpoint { callbackUrl } } } } }`)
+  const result: Record<string, string> = {}
+  for (const topic of ['ORDERS_CREATE', 'ORDERS_CANCELLED']) {
+    if (existing.webhookSubscriptions.nodes.some((n) => n.topic === topic && n.endpoint?.callbackUrl === url)) {
+      result[topic] = 'already registered'
+      continue
+    }
+    const d = await gql<{ webhookSubscriptionCreate: { webhookSubscription: { id: string } | null; userErrors: { message: string }[] } }>(
+      `mutation($topic: WebhookSubscriptionTopic!, $sub: WebhookSubscriptionInput!) {
+         webhookSubscriptionCreate(topic: $topic, webhookSubscription: $sub) { webhookSubscription { id } userErrors { field message } }
+       }`,
+      { topic, sub: { callbackUrl: url, format: 'JSON' } },
+    )
+    const errs = d.webhookSubscriptionCreate.userErrors
+    if (errs.length) throw new Error(`${topic}: ${errs.map((e) => e.message).join('; ')}`)
+    result[topic] = 'registered'
+  }
+  return { ok: true, url, result }
+}
+
+// ---------- 4. Send every matched product's stock to Shopify ----------
+async function pushAll() {
+  const map = await fetchAll<{ variant_id: string }>('shopify_variant_map', 'variant_id', 'variant_id')
+  for (let i = 0; i < map.length; i += 200) {
+    const { error } = await db.from('shopify_stock_queue').upsert(
+      map.slice(i, i + 200).map((m) => ({ variant_id: m.variant_id, queued_at: new Date().toISOString(), attempts: 0, last_error: null })),
+      { onConflict: 'variant_id' },
+    )
+    if (error) throw new Error(error.message)
+  }
+  let processed = 0, failed = 0
+  for (let round = 0; round < 20; round++) {
+    const r = await processQueue()
+    if (!r.ok || r.processed === 0 && r.failed === 0) break
+    processed += r.processed ?? 0
+    failed += r.failed ?? 0
+  }
+  return { ok: true, queued: map.length, processed, failed }
+}
+
+// ---------- 5. Push queued stock changes ----------
+type Qty = { variant_id: string; inventoryItemId: string; locationId: string; quantity: number }
+
+async function setQuantities(items: Qty[]): Promise<string[]> {
+  const d = await gql<{ inventorySetQuantities: { userErrors: { message: string; code?: string }[] } }>(
+    `mutation SetQty($input: InventorySetQuantitiesInput!, $key: String!) {
+       inventorySetQuantities(input: $input) @idempotent(key: $key) { userErrors { field message code } }
+     }`,
+    {
+      key: crypto.randomUUID(),
+      input: {
+        name: 'available', reason: 'correction',
+        quantities: items.map((i) => ({ inventoryItemId: i.inventoryItemId, locationId: i.locationId, quantity: i.quantity, changeFromQuantity: null })),
+      },
+    },
+  )
+  return d.inventorySetQuantities.userErrors.map((e) => e.message)
+}
+
+async function processQueue(): Promise<{ ok: boolean; processed: number; failed: number; skipped?: string; errors?: string[] }> {
+  const st = await settings()
+  if (!st.enabled) return { ok: true, processed: 0, failed: 0, skipped: 'Stock sync is switched off' }
+  if (!st.location_id) throw new Error('No Shopify location chosen yet. Use "Check connection" first.')
+
+  const batchStart = new Date().toISOString()
+  const q = await db.from('shopify_stock_queue').select('variant_id').lt('attempts', 5).order('queued_at').limit(100)
+  if (q.error) throw new Error(q.error.message)
+  const ids = (q.data ?? []).map((r) => r.variant_id as string)
+  if (ids.length === 0) return { ok: true, processed: 0, failed: 0 }
+
+  const [vs, maps] = await Promise.all([
+    db.from('variants').select('id, stock, reserved').in('id', ids),
+    db.from('shopify_variant_map').select('variant_id, inventory_item_id, tracked').in('variant_id', ids),
+  ])
+  if (vs.error || maps.error) throw new Error((vs.error ?? maps.error)!.message)
+  const stock = new Map((vs.data ?? []).map((v) => [v.id as string, availableQty(v.stock as number, v.reserved as number)]))
+  const items: Qty[] = []
+  const drop: string[] = [] // not matched or not tracked on Shopify: nothing to push
+  for (const id of ids) {
+    const m = (maps.data ?? []).find((x) => x.variant_id === id)
+    if (!m || !m.tracked || !stock.has(id)) { drop.push(id); continue }
+    items.push({ variant_id: id, inventoryItemId: m.inventory_item_id as string, locationId: st.location_id, quantity: stock.get(id)! })
+  }
+
+  const okIds: string[] = []
+  const errors: string[] = []
+  let errs = items.length ? await setQuantities(items) : []
+  if (errs.length === 0) okIds.push(...items.map((i) => i.variant_id))
+  else if (items.length === 1) { errors.push(errs[0]); await markFailed([items[0].variant_id], errs[0]) }
+  else {
+    // one bad item must not block the others: try them one by one
+    for (const it of items) {
+      errs = await setQuantities([it])
+      if (errs.length === 0) okIds.push(it.variant_id)
+      else { errors.push(`${it.variant_id}: ${errs[0]}`); await markFailed([it.variant_id], errs[0]) }
+    }
+  }
+
+  const now = new Date().toISOString()
+  if (okIds.length) {
+    await Promise.all(okIds.map((id) =>
+      db.from('shopify_variant_map').update({ last_pushed_qty: stock.get(id), last_pushed_at: now }).eq('variant_id', id)))
+    await db.from('shopify_stock_queue').delete().in('variant_id', [...okIds, ...drop]).lte('queued_at', batchStart)
+  } else if (drop.length) {
+    await db.from('shopify_stock_queue').delete().in('variant_id', drop).lte('queued_at', batchStart)
+  }
+  await db.from('shopify_settings').update({ last_sync_at: now, last_error: errors.length ? errors[0].slice(0, 500) : null }).eq('id', 1)
+  return { ok: true, processed: okIds.length, failed: errors.length, errors: errors.slice(0, 5) }
+}
+
+async function markFailed(ids: string[], message: string) {
+  for (const id of ids) {
+    const cur = await db.from('shopify_stock_queue').select('attempts').eq('variant_id', id).maybeSingle()
+    await db.from('shopify_stock_queue').update({ attempts: ((cur.data?.attempts as number | undefined) ?? 0) + 1, last_error: message.slice(0, 300) }).eq('variant_id', id)
+  }
+}

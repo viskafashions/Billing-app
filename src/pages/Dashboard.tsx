@@ -36,6 +36,7 @@ export default function Dashboard() {
   const [owner, setOwner] = useState<OwnerData | null>(null)
   const [error, setError] = useState('')
   const [loadedAt, setLoadedAt] = useState<Date | null>(null)
+  const [shopifyIssues, setShopifyIssues] = useState(0)
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
@@ -91,6 +92,11 @@ export default function Dashboard() {
         } catch (e) {
           setOwner({ error: (e as Error).message })
         }
+      }
+      if (isOwner) {
+        // Shopify messages that need a person (failed imports, orders cancelled after invoicing). Ignored if Shopify is not set up.
+        const s = await supabase.from('shopify_events').select('webhook_id', { count: 'exact', head: true }).in('status', ['error', 'attention'])
+        setShopifyIssues(s.error ? 0 : (s.count ?? 0))
       }
       setLoadedAt(new Date())
     } catch (e) {
@@ -158,6 +164,11 @@ export default function Dashboard() {
       {isOwner && setupMissing.length > 0 && (
         <Link to="/settings" className="block rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           Finish your shop details before printing invoices. Missing: {setupMissing.join(', ')}. <span className="underline">Open Settings</span>
+        </Link>
+      )}
+      {isOwner && shopifyIssues > 0 && (
+        <Link to="/shopify" className="block rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
+          {shopifyIssues} Shopify {shopifyIssues === 1 ? 'message needs' : 'messages need'} your attention (for example an order that could not be imported). <span className="underline">Open Shopify</span>
         </Link>
       )}
       {isOwner && (backupAge === null || backupAge > 7) && (

@@ -23,7 +23,7 @@ begin
 
   select count(*) into n from information_schema.role_table_grants
    where table_schema = 'public' and grantee = 'authenticated' and privilege_type in ('INSERT', 'UPDATE')
-     and table_name not in ('products', 'profiles', 'shop_settings', 'gst_slab_rules', 'suppliers');
+     and table_name not in ('products', 'profiles', 'shop_settings', 'shopify_settings', 'gst_slab_rules', 'suppliers');
   return next (case when n = 0 then 'PASS' else 'FAIL' end) || ': logged-in users who can write straight into other tables: ' || n || ' (want 0)';
 
   select count(*) into n from pg_proc p join pg_namespace s on s.oid = p.pronamespace
@@ -76,6 +76,16 @@ begin
   begin select count(*) into n from public.report_sales_by_day(current_date - 30, current_date); exception when others then n := 0; end;
   return next (case when n = 0 then 'PASS' else 'FAIL' end) || ': cashier gets ' || n || ' rows from the sales report (want 0)';
   begin select count(*) into n from public.report_stock_value(); exception when others then n := 0; end;
+  begin select count(*) into n from public.shopify_events; exception when others then n := 0; end;
+  return next (case when n = 0 then 'PASS' else 'FAIL' end) || ': cashier sees ' || n || ' Shopify messages (want 0)';
+  begin select count(*) into n from public.shopify_settings; exception when others then n := 0; end;
+  return next (case when n = 0 then 'PASS' else 'FAIL' end) || ': cashier sees the Shopify settings in ' || n || ' rows (want 0)';
+  begin perform public.shopify_import_order('{"id": 1}'::jsonb, 'security-test');
+    return next 'FAIL: cashier can run shopify_import_order';
+  exception when others then
+    return next (case when sqlerrm ilike '%permission%' then 'PASS' else 'CHECK' end) || ': cashier running shopify_import_order was refused with: ' || sqlerrm;
+  end;
+
   return next (case when n = 0 then 'PASS' else 'FAIL' end) || ': cashier gets ' || n || ' rows from the stock value report (want 0)';
 
   begin
