@@ -3,7 +3,7 @@
 // or that the request carries the SYNC_SECRET (the scheduled job; it may only run "process").
 import { db, fetchAll } from '../_shared/db.ts'
 import { gql, getToken } from '../_shared/shopify.ts'
-import { availableQty, safeEqual } from '../_shared/pure.ts'
+import { availableQty, safeEqual, toPaise } from '../_shared/pure.ts'
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -20,7 +20,7 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ ok: false, error: 'POST only' }, 405)
 
   // ----- who is calling? -----
-  const body = await req.json().catch(() => ({})) as { action?: string }
+  const body = await req.json().catch(() => ({})) as { action?: string; cursor?: string | null }
   const action = body.action ?? ''
   const secret = Deno.env.get('SYNC_SECRET') ?? ''
   const given = req.headers.get('x-sync-secret') ?? ''
@@ -49,6 +49,7 @@ Deno.serve(async (req) => {
       case 'register-webhooks': return json(await registerWebhooks())
       case 'push-all': return json(await pushAll())
       case 'process': return json(await processQueue())
+      case 'import-history': return json(await importHistory(body.cursor ?? null))
       default: return json({ ok: false, error: 'Unknown action' })
     }
   } catch (e) {
@@ -79,13 +80,16 @@ async function check() {
     await db.from('shopify_settings').update({ location_id: locationId, last_error: null }).eq('id', 1)
   }
   const have = scope.split(',').map((s) => s.trim())
+  // Shopify lists only the stronger permission: write_x already includes read_x.
+  for (const w of [...have]) if (w.startsWith('write_')) have.push('read_' + w.slice(6))
   const needed = ['read_orders', 'read_products', 'read_inventory', 'write_inventory', 'read_locations']
   return {
     ok: true, shop: d.shop.name, domain: d.shop.myshopifyDomain, currency: d.shop.currencyCode,
     scopes: have, missingScopes: needed.filter((s) => !have.includes(s)),
     locations: active, locationId,
     note: !locationId && active.length > 1
-      ? 'You have more than one Shopify location. Put the right location id in shopify_settings.location_id (see the setup guide).'
+      ? 'You have more than one Shopify location. Pick the one where your stock is kept and run this in the Supabase SQL Editor (put the id inside the quotes): update public.shopify_settings set location_id = \'ID-HERE\' where id = 1;   Your locations: ' +
+        active.map((l) => `${l.name} = ${l.id}`).join('  |  ')
       : undefined,
   }
 }
@@ -271,5 +275,84 @@ async function markFailed(ids: string[], message: string) {
   for (const id of ids) {
     const cur = await db.from('shopify_stock_queue').select('attempts').eq('variant_id', id).maybeSingle()
     await db.from('shopify_stock_queue').update({ attempts: ((cur.data?.attempts as number | undefined) ?? 0) + 1, last_error: message.slice(0, 300) }).eq('variant_id', id)
+  }
+}
+
+
+// ---------- 5. Copy PAST orders into the read-only history (no stock, invoices or reports are touched) ----------
+type GOrder = {
+  legacyResourceId: string; name: string; createdAt: string; cancelledAt: string | null
+  displayFinancialStatus: string | null; displayFulfillmentStatus: string | null; currencyCode: string
+  email: string | null; phone: string | null; paymentGatewayNames: string[]; test: boolean
+  totalPriceSet: { shopMoney: { amount: string } }; totalDiscountsSet: { shopMoney: { amount: string } }
+  totalShippingPriceSet: { shopMoney: { amount: string } }
+  customer: { firstName: string | null; lastName: string | null; phone: string | null; email: string | null } | null
+  shippingAddress: { name: string | null; phone: string | null; city: string | null; province: string | null; zip: string | null } | null
+  billingAddress: { name: string | null; phone: string | null; city: string | null; province: string | null; zip: string | null } | null
+  lineItems: { nodes: { title: string; variantTitle: string | null; sku: string | null; quantity: number; originalUnitPriceSet: { shopMoney: { amount: string } } }[] }
+}
+
+const HISTORY_QUERY = `query($after: String) {
+  orders(first: 10, after: $after, sortKey: CREATED_AT) {
+    nodes {
+      legacyResourceId name createdAt cancelledAt displayFinancialStatus displayFulfillmentStatus currencyCode email phone
+      paymentGatewayNames test
+      totalPriceSet { shopMoney { amount } } totalDiscountsSet { shopMoney { amount } } totalShippingPriceSet { shopMoney { amount } }
+      customer { firstName lastName phone email }
+      shippingAddress { name phone city province zip }
+      billingAddress { name phone city province zip }
+      lineItems(first: 30) { nodes { title variantTitle sku quantity originalUnitPriceSet { shopMoney { amount } } } }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}`
+
+async function importHistory(cursor: string | null) {
+  const { scope } = await getToken()
+  const allHistory = scope.split(',').map((x) => x.trim()).includes('read_all_orders')
+  const started = Date.now()
+  let after = cursor
+  let imported = 0
+  let done = false
+  while (Date.now() - started < 90_000) {
+    let d: { orders: { nodes: GOrder[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } } | null = null
+    for (let t = 0; t < 6; t++) {
+      try { d = await gql(HISTORY_QUERY, { after }); break } catch (e) {
+        if (/throttl/i.test((e as Error).message) && t < 5) { await new Promise((r) => setTimeout(r, 2500)); continue }
+        throw e
+      }
+    }
+    if (!d) throw new Error('Shopify kept saying "too many requests". Press the button again in a minute.')
+    const rows = d.orders.nodes.map((o) => {
+      const sa = o.shippingAddress ?? o.billingAddress
+      const phone = (sa?.phone ?? o.phone ?? o.customer?.phone ?? o.billingAddress?.phone ?? '').replace(/\D/g, '')
+      const cname = sa?.name || [o.customer?.firstName, o.customer?.lastName].filter(Boolean).join(' ') || null
+      return {
+        shopify_order_id: o.legacyResourceId, name: o.name, ordered_at: o.createdAt, cancelled_at: o.cancelledAt,
+        customer_name: cname, phone: phone ? phone.slice(-10) : null, email: o.email ?? o.customer?.email ?? null,
+        city: sa?.city ?? null, state: sa?.province ?? null, pincode: sa?.zip ?? null,
+        total_paise: toPaise(o.totalPriceSet.shopMoney.amount) ?? 0,
+        discount_paise: toPaise(o.totalDiscountsSet.shopMoney.amount) ?? 0,
+        shipping_paise: toPaise(o.totalShippingPriceSet.shopMoney.amount) ?? 0,
+        currency: o.currencyCode, payment_status: o.displayFinancialStatus, fulfillment_status: o.displayFulfillmentStatus,
+        gateway: (o.paymentGatewayNames ?? []).join(', ') || null, is_test: !!o.test,
+        items: o.lineItems.nodes.map((li) => ({
+          title: li.title, variant: li.variantTitle, sku: li.sku, qty: li.quantity,
+          price_paise: toPaise(li.originalUnitPriceSet.shopMoney.amount) ?? 0,
+        })),
+      }
+    })
+    if (rows.length) {
+      const { error } = await db.from('shopify_order_history').upsert(rows, { onConflict: 'shopify_order_id' })
+      if (error) throw new Error(`Could not save past orders: ${error.message}. Has migration 0010 been run?`)
+      imported += rows.length
+    }
+    after = d.orders.pageInfo.endCursor
+    if (!d.orders.pageInfo.hasNextPage) { done = true; break }
+  }
+  return {
+    ok: true, done, cursor: done ? null : after, imported,
+    note: allHistory ? undefined
+      : 'Only orders from the last 60 days are visible to the app. To get older ones, add the permission read_all_orders to the app in Shopify, release a new version, approve it on the store, and run this again.',
   }
 }

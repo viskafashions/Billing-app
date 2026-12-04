@@ -78,6 +78,8 @@ begin
   begin select count(*) into n from public.report_stock_value(); exception when others then n := 0; end;
   begin select count(*) into n from public.shopify_events; exception when others then n := 0; end;
   return next (case when n = 0 then 'PASS' else 'FAIL' end) || ': cashier sees ' || n || ' Shopify messages (want 0)';
+  begin select count(*) into n from public.shopify_order_history; exception when others then n := 0; end;
+  return next (case when n = 0 then 'PASS' else 'FAIL' end) || ': cashier sees ' || n || ' past Shopify orders (want 0)';
   begin select count(*) into n from public.shopify_settings; exception when others then n := 0; end;
   return next (case when n = 0 then 'PASS' else 'FAIL' end) || ': cashier sees the Shopify settings in ' || n || ' rows (want 0)';
   begin perform public.shopify_import_order('{"id": 1}'::jsonb, 'security-test');

@@ -143,6 +143,7 @@ export default function Shopify() {
               </button>
               <Btn n="4. Send all stock to Shopify now" a="push-all" busy={busy} run={run} disabled={!st.enabled} />
               <Btn n="Send waiting changes now" a="process" busy={busy} run={run} disabled={!st.enabled} />
+              <Link to="/shopify/history" className="rounded border px-3 py-2">Past Shopify orders</Link>
             </div>
             {busy && <p className="text-sm text-gray-600">Working... this can take up to a minute.</p>}
             {result && <ResultBox action={result.action} reply={result.reply} />}

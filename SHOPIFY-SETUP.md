@@ -80,3 +80,16 @@ TROUBLESHOOTING
 - Error "state not recognised": use "Fix and retry" and pick the state.
 - Stock not changing on Shopify: sync must be ON; the product must be matched and "Track quantity" ON; check "Waiting to send" on the Shopify page.
 - Totals differ on the invoice: Shopify prices may exclude tax, or a shipping discount was given. Adjust the bill discount to what the customer paid.
+
+-------------------------------------------------------------------------------
+PAST ORDERS (optional, read-only history)
+Copies ALL your old Shopify orders into the app so you can look up what a customer bought before.
+They do not change stock, bills, GST or reports.
+1. To get orders older than 60 days, add the permission  read_all_orders  to the app's scopes in the Shopify Dev Dashboard
+   (your "Read all orders" access request must show "Access granted"), release a new version and approve it on the store
+   (open the app's Home page > Install / update).
+2. Run supabase/migrations/0010_shopify_history.sql in the Supabase SQL Editor.
+3. Redeploy:  npx supabase functions deploy shopify-sync --no-verify-jwt --use-api
+4. In the app: Shopify > "Past Shopify orders" > "Copy all past orders from Shopify". Keep the page open until it says Done.
+   Safe to press again: orders are not doubled.
+5. Search by order number, customer name or phone on the same page. Only the owner can see this page.
