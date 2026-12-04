@@ -12,6 +12,8 @@ export type ShopSettings = {
   upi_id: string | null
   footer_text: string | null
   allowed_gst_rates: number[]
+  shipping_gst_mode: 'none' | 'fixed' | 'highest'
+  shipping_gst_rate: number
 }
 export type SlabRuleRow = SlabRule & { id: number; note: string | null }
 

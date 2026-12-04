@@ -8,6 +8,7 @@ import { Field, inputCls } from '../components/Field'
 type Form = {
   shop_name: string; address: string; phone: string; state_code: string; gstin: string
   gst_scheme: 'regular' | 'composition'; upi_id: string; footer_text: string; rates: string
+  ship_mode: 'none' | 'fixed' | 'highest'; ship_rate: string
 }
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/
 
@@ -26,6 +27,7 @@ export default function Settings() {
       state_code: settings.state_code, gstin: settings.gstin ?? '', gst_scheme: settings.gst_scheme,
       upi_id: settings.upi_id ?? '', footer_text: settings.footer_text ?? '',
       rates: settings.allowed_gst_rates.join(', '),
+      ship_mode: settings.shipping_gst_mode ?? 'highest', ship_rate: String(settings.shipping_gst_rate ?? 18),
     })
   }, [settings])
 
@@ -42,12 +44,15 @@ export default function Settings() {
     if (gstin && gstin.slice(0, 2) !== f.state_code) return setErr(`The first two digits of the GSTIN (${gstin.slice(0, 2)}) must match your state code (${f.state_code}).`)
     const rates = Array.from(new Set(f.rates.split(',').map((s) => Number(s.trim())).filter((n) => s_ok(n)))).sort((a, b) => a - b)
     if (rates.length === 0) return setErr('Enter at least one GST rate, for example 0, 5, 18, 40.')
+    const shipRate = Number(f.ship_rate)
+    if (!Number.isFinite(shipRate) || shipRate < 0 || shipRate > 100) return setErr('The fixed GST rate on shipping must be between 0 and 100.')
     const { data, error } = await supabase
       .from('shop_settings')
       .update({
         shop_name: f.shop_name.trim() || 'My Shop', address: f.address.trim() || null, phone: f.phone.trim() || null,
         state_code: f.state_code, gstin: gstin || null, gst_scheme: f.gst_scheme,
         upi_id: f.upi_id.trim() || null, footer_text: f.footer_text.trim() || null, allowed_gst_rates: rates,
+        shipping_gst_mode: f.ship_mode, shipping_gst_rate: shipRate,
       })
       .eq('id', 1)
       .select()
@@ -102,6 +107,21 @@ export default function Settings() {
           <Field label="GST rates allowed in the dropdown" hint="Comma separated"><input className={inputCls} value={f.rates} onChange={set('rates')} /></Field>
         </div>
         <Field label="Footer line on bills"><input className={inputCls} value={f.footer_text} onChange={set('footer_text')} /></Field>
+        <div className="grid gap-3 md:grid-cols-2">
+          <Field
+            label="GST on shipping charges"
+            hint="Shipping you charge the customer includes GST, like prices. Ask your accountant which option is right for you."
+          >
+            <select className={inputCls} value={f.ship_mode} onChange={set('ship_mode')}>
+              <option value="highest">Same as the highest GST rate of the goods on the bill</option>
+              <option value="fixed">A fixed rate (set on the right)</option>
+              <option value="none">No GST on shipping</option>
+            </select>
+          </Field>
+          <Field label="Fixed rate for shipping (%)">
+            <input className={inputCls} inputMode="decimal" value={f.ship_rate} onChange={set('ship_rate')} disabled={f.ship_mode !== 'fixed'} />
+          </Field>
+        </div>
         {err && <p className="text-sm text-red-600">{err}</p>}
         {msg && <p className="text-sm text-green-700">{msg}</p>}
         <button onClick={save} className="rounded bg-gray-900 px-4 py-2 text-white">Save settings</button>

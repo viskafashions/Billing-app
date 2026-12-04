@@ -17,6 +17,7 @@ export type Variant = {
   mrp_paise: number
   selling_price_paise: number
   stock: number
+  reserved: number // held for online orders
   low_stock_level: number
   active: boolean
   products: ProductInfo

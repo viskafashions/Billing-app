@@ -8,7 +8,7 @@ const links = [
   { to: '/bills', label: 'Bills', ownerOnly: false },
   { to: '/products', label: 'Products', ownerOnly: false },
   { to: '/customers', label: 'Customers', ownerOnly: false },
-  { to: '/purchases', label: 'Purchases', ownerOnly: false },
+  { to: '/purchases', label: 'Purchases', ownerOnly: true },
   { to: '/orders', label: 'Online orders', ownerOnly: false },
   { to: '/reports', label: 'Reports', ownerOnly: true },
   { to: '/settings', label: 'Settings', ownerOnly: true },

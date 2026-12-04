@@ -6,7 +6,7 @@ import { Field, inputCls } from './Field'
 import { supabase } from '../lib/supabase'
 import { useSettings } from '../lib/settings'
 import { formatINR } from '../lib/money'
-import { taxSummary } from '../lib/gst'
+import { splitTax, taxSummary, type TaxLine } from '../lib/gst'
 import { STATE_NAME } from '../lib/states'
 import { upiLink, whatsappLink } from '../lib/share'
 
@@ -17,6 +17,7 @@ type Sale = {
   place_of_supply: string | null; is_igst: boolean; gst_scheme: string; seller: Seller | null
   subtotal_paise: number; item_discount_paise: number; bill_discount_paise: number; total_paise: number
   taxable_total_paise: number; cgst_total_paise: number; sgst_total_paise: number; igst_total_paise: number
+  shipping_paise: number; shipping_gst_rate: number; shipping_taxable_paise: number; shipping_gst_paise: number
 }
 type Item = {
   id: string; product_name: string; size: string; colour: string; hsn_code: string | null; qty: number
@@ -33,6 +34,19 @@ const when = (iso: string) =>
 const variantText = (i: { size: string; colour: string }) => [i.size, i.colour].filter(Boolean).join(' / ')
 const creditDue = (pays: Pay[]) => pays.filter((p) => p.mode === 'credit').reduce((s, p) => s + p.amount_paise, 0)
 
+// Bill lines plus the shipping charge, for the tax summary (shipping is service code 9965)
+function withShipping(sale: Sale, items: Item[]): TaxLine[] {
+  const lines: TaxLine[] = items.map((i) => i)
+  if (sale.shipping_paise > 0) {
+    const t = splitTax(sale.shipping_gst_paise, sale.is_igst)
+    lines.push({
+      hsn_code: '9965', gst_rate: sale.shipping_gst_rate, taxable_paise: sale.shipping_taxable_paise,
+      gst_paise: sale.shipping_gst_paise, cgst_paise: t.cgst, sgst_paise: t.sgst, igst_paise: t.igst,
+    })
+  }
+  return lines
+}
+
 function Qr({ d, size }: { d: Doc; size: number }) {
   const due = creditDue(d.pays)
   if (!d.upiId || due <= 0 || d.sale.status !== 'completed') return null
@@ -48,7 +62,7 @@ function Qr({ d, size }: { d: Doc; size: number }) {
 function ThermalDoc({ d }: { d: Doc }) {
   const { sale, items, pays } = d
   const regular = sale.gst_scheme === 'regular'
-  const sum = taxSummary(items)
+  const sum = taxSummary(withShipping(sale, items).map((l) => ({ ...l, hsn_code: '' })))
   const hr = <div style={{ borderTop: '1px dashed #000', margin: '4px 0' }} />
   const row = (a: string, b: string, bold = false) => (
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: '6px', fontWeight: bold ? 700 : 400 }}>
@@ -81,6 +95,7 @@ function ThermalDoc({ d }: { d: Doc }) {
         </div>
       ))}
       {hr}
+      {sale.shipping_paise > 0 && row('Shipping', rs(sale.shipping_paise))}
       {row('TOTAL', rs(sale.total_paise), true)}
       {regular && (
         <>
@@ -108,7 +123,7 @@ function ThermalDoc({ d }: { d: Doc }) {
 function A4Doc({ d }: { d: Doc }) {
   const { sale, items, pays } = d
   const regular = sale.gst_scheme === 'regular'
-  const sum = taxSummary(items)
+  const sum = taxSummary(withShipping(sale, items))
   const cell = { border: '1px solid #444', padding: '2px 4px' } as const
   const num = { ...cell, textAlign: 'right' as const, whiteSpace: 'nowrap' as const }
   const disc = sale.item_discount_paise + sale.bill_discount_paise
@@ -157,6 +172,18 @@ function A4Doc({ d }: { d: Doc }) {
               <td style={num}>{formatINR(i.line_total_paise)}</td>
             </tr>
           ))}
+          {sale.shipping_paise > 0 && (
+            <tr>
+              <td style={cell}>{items.length + 1}</td>
+              <td style={cell}>Shipping charges</td>
+              {regular && <td style={cell}>9965</td>}
+              <td style={num}>1</td>
+              <td style={num}>{formatINR(sale.shipping_paise)}</td>
+              <td style={num}>{formatINR(0)}</td>
+              {regular && <><td style={num}>{formatINR(sale.shipping_taxable_paise)}</td><td style={num}>{sale.shipping_gst_rate}%</td><td style={num}>{formatINR(sale.shipping_gst_paise)}</td></>}
+              <td style={num}>{formatINR(sale.shipping_paise)}</td>
+            </tr>
+          )}
         </tbody>
       </table>
 
@@ -194,6 +221,7 @@ function A4Doc({ d }: { d: Doc }) {
         <div style={{ minWidth: '60mm' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Subtotal</span><span>{formatINR(sale.subtotal_paise)}</span></div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Discount</span><span>- {formatINR(disc)}</span></div>
+          {sale.shipping_paise > 0 && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Shipping</span><span>{formatINR(sale.shipping_paise)}</span></div>}
           {regular && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Taxable value</span><span>{formatINR(sale.taxable_total_paise)}</span></div>}
           {regular && (sale.is_igst
             ? <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>IGST</span><span>{formatINR(sale.igst_total_paise)}</span></div>
@@ -245,6 +273,7 @@ export default function InvoicePrint({ saleId, onClose }: { saleId: string; onCl
       '',
       ...items.map((i) => `${i.product_name} ${variantText(i)} x${i.qty} = ${rs(i.line_total_paise)}`),
       '',
+      ...(sale.shipping_paise > 0 ? [`Shipping: ${rs(sale.shipping_paise)}`] : []),
       `Total: ${rs(sale.total_paise)}${sale.gst_scheme === 'regular' ? ' (GST included)' : ''}`,
       settings?.footer_text ?? 'Thank you!',
     ].join('\n')

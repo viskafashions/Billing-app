@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  splitInclusive, splitTax, allocateBillDiscount, ruleFor, suggestGarmentRate, unclearZone, taxSummary,
+  splitInclusive, splitTax, allocateBillDiscount, ruleFor, suggestGarmentRate, unclearZone, taxSummary, shippingRate,
   type SlabRule,
 } from './gst'
 import { upiLink, whatsappLink } from './share'
@@ -125,5 +125,17 @@ describe('share links', () => {
   })
   it('WhatsApp link without a phone opens the chooser', () => {
     expect(whatsappLink(null, 'Hi')).toBe('https://wa.me/?text=Hi')
+  })
+})
+
+describe('shippingRate', () => {
+  it('none: no GST on shipping', () => expect(shippingRate('none', 18, [5, 18], true)).toBe(0))
+  it('fixed: the Settings rate', () => expect(shippingRate('fixed', 18, [5], true)).toBe(18))
+  it('highest: the highest goods rate on the bill', () => expect(shippingRate('highest', 18, [5, 5, 18], true)).toBe(18))
+  it('highest: all 5% goods -> 5%', () => expect(shippingRate('highest', 18, [5, 5], true)).toBe(5))
+  it('highest with no lines is 0', () => expect(shippingRate('highest', 18, [], true)).toBe(0))
+  it('composition shops charge no tax', () => expect(shippingRate('fixed', 18, [5], false)).toBe(0))
+  it('shipping of Rs 100 at 18% splits into 84.75 + 15.25', () => {
+    expect(splitInclusive(10000, 18)).toEqual({ taxable: 8475, gst: 1525 })
   })
 })

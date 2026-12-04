@@ -1,51 +1,67 @@
 import { useState } from 'react'
 import Modal from './Modal'
 import { supabase } from '../lib/supabase'
-import { parseMoney, toPaise } from '../lib/money'
+import { useSettings } from '../lib/settings'
+import { COLUMNS, cellText, mapHeader, parseCsv, validateRows, type ImportRow } from '../lib/importRows'
 
-const HEADER = 'name,brand,category,hsn,size,colour,sku,barcode,mrp,price,cost,stock,low_stock'
-const SAMPLE = 'Cotton Shirt,Raymond,Shirts,6205,M,Blue,,,1499,1299,800,10,2'
-
-function parseCsv(input: string): string[][] {
-  const text = input.replace(/^\uFEFF/, '')
-  const rows: string[][] = []
-  let row: string[] = []
-  let cur = ''
-  let q = false
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]
-    if (q) {
-      if (c === '"') { if (text[i + 1] === '"') { cur += '"'; i++ } else q = false } else cur += c
-    } else if (c === '"') q = true
-    else if (c === ',') { row.push(cur); cur = '' }
-    else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i++
-      row.push(cur); cur = ''; rows.push(row); row = []
-    } else cur += c
-  }
-  if (cur !== '' || row.length) { row.push(cur); rows.push(row) }
-  return rows.filter((r) => r.some((x) => x.trim() !== ''))
-}
+const CSV_SAMPLE = COLUMNS.join(',') + '\nCotton Shirt,Raymond,Shirts,6205,M,Blue,,,1499,1299,800,10,2,auto\n'
 
 export default function ImportCsvModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [rows, setRows] = useState<string[][]>([])
-  const [header, setHeader] = useState<string[]>([])
+  const { settings } = useSettings()
+  const allowed = settings?.allowed_gst_rates ?? [0, 5, 18, 40]
+  const [fileName, setFileName] = useState('')
+  const [valid, setValid] = useState<ImportRow[]>([])
+  const [problems, setProblems] = useState<string[]>([])
+  const [notes, setNotes] = useState<string[]>([])
+  const [total, setTotal] = useState(0)
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(0)
-  const [errors, setErrors] = useState<string[]>([])
+  const [runErrors, setRunErrors] = useState<string[]>([])
   const [okCount, setOkCount] = useState<number | null>(null)
 
-  const onFile = async (file: File | undefined) => {
-    if (!file) return
-    const all = parseCsv(await file.text())
-    setHeader((all[0] ?? []).map((h) => h.trim().toLowerCase()))
-    setRows(all.slice(1))
-    setErrors([])
-    setOkCount(null)
+  const reset = () => {
+    setValid([]); setProblems([]); setNotes([]); setTotal(0); setRunErrors([]); setOkCount(null)
   }
 
-  const downloadTemplate = () => {
-    const blob = new Blob([HEADER + '\n' + SAMPLE + '\n'], { type: 'text/csv' })
+  const onFile = async (file: File | undefined) => {
+    reset()
+    if (!file) return
+    setFileName(file.name)
+    const lower = file.name.toLowerCase()
+    let table: string[][]
+    try {
+      if (lower.endsWith('.xlsx')) {
+        const { default: readXlsxFile } = await import('read-excel-file')
+        const raw = (await readXlsxFile(file)) as unknown[][]
+        table = raw.map((r) => r.map(cellText)).filter((r) => r.some((x) => x !== ''))
+      } else if (lower.endsWith('.csv')) {
+        table = parseCsv(await file.text())
+      } else if (lower.endsWith('.xls')) {
+        return setProblems(['Old .xls files are not supported. In Excel choose File > Save As > "Excel Workbook (.xlsx)" and try again.'])
+      } else {
+        return setProblems(['Please choose an Excel (.xlsx) or CSV file.'])
+      }
+    } catch {
+      return setProblems(['Could not read this file. Make sure it is a normal .xlsx file and not password protected.'])
+    }
+    if (table.length < 2) return setProblems(['The sheet has no product rows. Row 1 must be the column names, products start on row 2.'])
+
+    const { index, unknown } = mapHeader(table[0])
+    const missing = (['name', 'mrp', 'price'] as const).filter((c) => index[c] === undefined)
+    if (missing.length) {
+      return setProblems([`Column(s) missing in row 1: ${missing.join(', ')}. Use the template for the exact names.`])
+    }
+    if (unknown.length) setNotes([`These columns are not used and were ignored: ${unknown.join(', ')}`])
+
+    const body = table.slice(1)
+    const res = validateRows(body, index, allowed)
+    setTotal(body.length)
+    setValid(res.ok)
+    setProblems(res.errors)
+  }
+
+  const downloadCsv = () => {
+    const blob = new Blob([CSV_SAMPLE], { type: 'text/csv' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
     a.download = 'products-template.csv'
@@ -53,87 +69,111 @@ export default function ImportCsvModal({ onClose, onDone }: { onClose: () => voi
   }
 
   const run = async () => {
-    const idx = (name: string) => header.indexOf(name)
-    for (const need of ['name', 'mrp', 'price']) {
-      if (idx(need) < 0) return setErrors([`Column "${need}" is missing in the file header.`])
-    }
     setBusy(true)
-    setErrors([])
+    setRunErrors([])
     setOkCount(null)
     const errs: string[] = []
     const cache = new Map<string, string>()
     let ok = 0
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i]
-      const get = (n: string) => (idx(n) >= 0 ? (r[idx(n)] ?? '').trim() : '')
-      const line = i + 2
-      const mrp = parseMoney(get('mrp'))
-      const price = parseMoney(get('price'))
-      if (!get('name')) errs.push(`Row ${line}: name is empty`)
-      else if (mrp === null || mrp <= 0) errs.push(`Row ${line}: invalid MRP`)
-      else if (price === null || price <= 0) errs.push(`Row ${line}: invalid price`)
-      else if (price > mrp) errs.push(`Row ${line}: price is higher than MRP`)
-      else {
-        const key = `${get('name').toLowerCase()}|${get('brand').toLowerCase()}`
-        let pid = cache.get(key)
-        if (!pid) {
-          const { data, error } = await supabase.rpc('get_or_create_product', {
-            p_name: get('name'), p_brand: get('brand'), p_category: get('category'), p_hsn: get('hsn'),
-          })
-          if (error) { errs.push(`Row ${line}: ${error.message}`); setProgress(i + 1); continue }
-          pid = data as string
-          cache.set(key, pid)
-        }
-        const { error } = await supabase.rpc('save_variant', {
-          p_id: null, p_product_id: pid, p_size: get('size'), p_colour: get('colour'),
-          p_sku: get('sku'), p_barcode: get('barcode'),
-          p_mrp_paise: toPaise(get('mrp')), p_price_paise: toPaise(get('price')), p_cost_paise: toPaise(get('cost')),
-          p_low_stock: get('low_stock') === '' ? 2 : parseInt(get('low_stock')) || 0,
-          p_opening_stock: parseInt(get('stock')) || 0,
+    for (let i = 0; i < valid.length; i++) {
+      const r = valid[i]
+      const key = `${r.name.toLowerCase()}|${r.brand.toLowerCase()}`
+      let pid = cache.get(key)
+      if (!pid) {
+        const { data, error } = await supabase.rpc('get_or_create_product', {
+          p_name: r.name, p_brand: r.brand, p_category: r.category, p_hsn: r.hsn,
         })
-        if (error) errs.push(`Row ${line}: ${error.message}`)
-        else ok++
+        if (error) { errs.push(`Row ${r.line}: ${error.message}`); setProgress(i + 1); continue }
+        pid = data as string
+        cache.set(key, pid)
+        if (r.gst !== null) {
+          const { error: ge } = await supabase.from('products').update({ gst_rate: r.gst }).eq('id', pid)
+          if (ge) errs.push(`Row ${r.line}: product saved but GST rate not set (${ge.message})`)
+        }
       }
+      const { error } = await supabase.rpc('save_variant', {
+        p_id: null, p_product_id: pid, p_size: r.size, p_colour: r.colour, p_sku: r.sku, p_barcode: r.barcode,
+        p_mrp_paise: Math.round(r.mrp * 100), p_price_paise: Math.round(r.price * 100), p_cost_paise: Math.round(r.cost * 100),
+        p_low_stock: r.low_stock ?? 2, p_opening_stock: r.stock,
+      })
+      if (error) errs.push(`Row ${r.line}: ${error.message}`)
+      else ok++
       setProgress(i + 1)
     }
     setBusy(false)
     setOkCount(ok)
-    setErrors(errs)
+    setRunErrors(errs)
     onDone()
   }
 
   return (
-    <Modal title="Import products from CSV" onClose={onClose} wide>
+    <Modal title="Import products from Excel" onClose={onClose} wide>
       <div className="space-y-3 text-sm">
         <p>
-          Columns: <code className="break-all">{HEADER}</code>. Only name, mrp and price are required.
-          Leave sku and barcode empty to create them automatically. One row per size/colour.
+          Fill the Excel template with one row per size and colour, then choose the file below. Only <b>name</b>, <b>mrp</b> and{' '}
+          <b>price</b> are required. Leave sku and barcode empty to create them automatically. Prices are in rupees, with GST included.
         </p>
-        <button onClick={downloadTemplate} className="rounded border px-3 py-1">Download template</button>
-        <div><input type="file" accept=".csv,text/csv" onChange={(e) => onFile(e.target.files?.[0])} /></div>
-        {rows.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          <a href="/products-template.xlsx" download className="rounded border px-3 py-1">Download Excel template</a>
+          <button onClick={downloadCsv} className="rounded border px-3 py-1">CSV template</button>
+        </div>
+        <input type="file" accept=".xlsx,.csv" onChange={(e) => onFile(e.target.files?.[0])} />
+        <p className="text-xs text-gray-500">
+          Barcodes or HSN codes that start with 0 must be formatted as Text in Excel, or Excel drops the zero. Items whose size and
+          colour already exist are rejected: change those with Edit on the Products page.
+        </p>
+
+        {notes.map((n, i) => <p key={i} className="text-amber-700">{n}</p>)}
+
+        {fileName && total > 0 && (
+          <p>
+            <b>{fileName}</b>: {total} row(s) read. <span className="text-green-700">{valid.length} ready</span>
+            {problems.length > 0 && <>, <span className="text-red-700">{problems.length} with problems</span></>}.
+          </p>
+        )}
+
+        {problems.length > 0 && (
+          <div>
+            <p className="font-medium text-red-700">Fix these in your sheet (rows with problems are skipped):</p>
+            <ul className="max-h-48 list-disc space-y-1 overflow-y-auto pl-5 text-red-600">
+              {problems.map((e, i) => <li key={i}>{e}</li>)}
+            </ul>
+          </div>
+        )}
+
+        {valid.length > 0 && okCount === null && (
           <>
-            <p><b>{rows.length}</b> row(s) found. First rows:</p>
-            <div className="overflow-x-auto">
+            <div className="max-h-48 overflow-auto rounded border">
               <table className="w-full text-left text-xs">
-                <thead><tr>{header.map((h, i) => <th key={i} className="pr-3">{h}</th>)}</tr></thead>
+                <thead className="sticky top-0 bg-gray-50 text-gray-600">
+                  <tr><th className="p-1">Product</th><th className="p-1">Size</th><th className="p-1">Colour</th><th className="p-1 text-right">MRP</th><th className="p-1 text-right">Price</th><th className="p-1 text-right">Stock</th><th className="p-1">GST</th></tr>
+                </thead>
                 <tbody>
-                  {rows.slice(0, 5).map((r, i) => (
-                    <tr key={i} className="border-t">{r.map((c, j) => <td key={j} className="pr-3">{c}</td>)}</tr>
+                  {valid.slice(0, 20).map((r) => (
+                    <tr key={r.line} className="border-t">
+                      <td className="p-1">{r.name}</td><td className="p-1">{r.size}</td><td className="p-1">{r.colour}</td>
+                      <td className="p-1 text-right">{r.mrp}</td><td className="p-1 text-right">{r.price}</td>
+                      <td className="p-1 text-right">{r.stock}</td><td className="p-1">{r.gst === null ? 'auto' : `${r.gst}%`}</td>
+                    </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            {valid.length > 20 && <p className="text-xs text-gray-500">Showing the first 20 of {valid.length}.</p>}
             <button onClick={run} disabled={busy} className="rounded bg-gray-900 px-4 py-2 text-white disabled:opacity-50">
-              {busy ? `Importing ${progress} / ${rows.length}...` : `Import ${rows.length} row(s)`}
+              {busy ? `Importing ${progress} / ${valid.length}...` : `Import ${valid.length} item(s)`}
             </button>
           </>
         )}
+
         {okCount !== null && <p className="text-green-700">{okCount} item(s) imported.</p>}
-        {errors.length > 0 && (
-          <ul className="max-h-48 list-disc space-y-1 overflow-y-auto pl-5 text-red-600">
-            {errors.map((e, i) => <li key={i}>{e}</li>)}
-          </ul>
+        {runErrors.length > 0 && (
+          <div>
+            <p className="font-medium text-red-700">These rows could not be saved:</p>
+            <ul className="max-h-48 list-disc space-y-1 overflow-y-auto pl-5 text-red-600">
+              {runErrors.map((e, i) => <li key={i}>{e}</li>)}
+            </ul>
+          </div>
         )}
       </div>
     </Modal>

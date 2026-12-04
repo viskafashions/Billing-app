@@ -108,3 +108,24 @@ export function taxSummary(lines: TaxLine[]): TaxGroup[] {
   }
   return Array.from(map.values()).sort((a, b) => a.hsn.localeCompare(b.hsn) || a.rate - b.rate)
 }
+
+export type ShippingMode = 'none' | 'fixed' | 'highest'
+
+/**
+ * GST rate on the shipping charge, from the Settings choice. Mirrors create_sale in SQL.
+ *  none    -> no GST on shipping
+ *  fixed   -> the fixed rate from Settings
+ *  highest -> the highest rate among the goods on the bill
+ * Composition shops never charge tax.
+ */
+export function shippingRate(
+  mode: ShippingMode,
+  fixedRate: number,
+  lineRates: number[],
+  regularScheme: boolean
+): number {
+  if (!regularScheme) return 0
+  if (mode === 'fixed') return fixedRate
+  if (mode === 'highest') return lineRates.length ? Math.max(...lineRates) : 0
+  return 0
+}

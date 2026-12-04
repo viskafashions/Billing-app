@@ -1,9 +1,10 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { fetchPaged } from '../lib/fetchPaged'
 import { formatINR, toPaise, toRupees } from '../lib/money'
 import { CHANNELS, PAY_MODES, discountPaise, type Unit } from '../lib/billing'
-import { allocateBillDiscount, ruleFor, splitInclusive, splitTax, suggestGarmentRate, unclearZone } from '../lib/gst'
+import { allocateBillDiscount, ruleFor, shippingRate, splitInclusive, splitTax, suggestGarmentRate, unclearZone } from '../lib/gst'
 import { STATES } from '../lib/states'
 import { upiLink } from '../lib/share'
 import { useSettings } from '../lib/settings'
@@ -15,6 +16,10 @@ import InvoicePrint from '../components/InvoicePrint'
 // rate: null means "use the suggested rate"; a number means the cashier chose it
 type Line = { v: Variant; qty: number; dVal: string; dUnit: Unit; rate: number | null }
 type Done = { invoice_no: string; total_paise: number; sale_id: string }
+type OrderInfo = {
+  id: string; order_no: string; payment_type: 'cod' | 'prepaid'; state_code: string; channel: string
+  customer_name: string; customer_phone: string; shipping_paise: number; items: { variant_id: string; qty: number }[]
+}
 
 const emptyPay = { cash: '', upi: '', card: '', credit: '' }
 const todayIST = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
@@ -40,6 +45,22 @@ export default function Billing() {
   const [printId, setPrintId] = useState<string | null>(null)
   const [showQr, setShowQr] = useState(false)
   const scanRef = useRef<HTMLInputElement>(null)
+  const [params, setParams] = useSearchParams()
+  const cnId = params.get('cn')
+  const [cn, setCn] = useState<{ id: string; cn_no: string; balance: number } | null>(null)
+  const orderId = params.get('order')
+  const [order, setOrder] = useState<OrderInfo | null>(null)
+  const orderFilled = useRef<string | null>(null)
+  const [ship, setShip] = useState('')
+  const [restMode, setRestMode] = useState('upi')
+  // Pieces on the shelf that this bill may sell: stock minus what online orders hold,
+  // plus the pieces held for the order being invoiced right now
+  const heldByOrder = useMemo(() => {
+    const m: Record<string, number> = {}
+    order?.items.forEach((i) => { m[i.variant_id] = (m[i.variant_id] ?? 0) + i.qty })
+    return m
+  }, [order])
+  const avail = (v: Variant) => v.stock - v.reserved + (heldByOrder[v.id] ?? 0)
 
   const scheme = settings?.gst_scheme ?? 'regular'
   const shopState = settings?.state_code ?? ''
@@ -65,6 +86,48 @@ export default function Billing() {
 
   useEffect(() => { loadCatalog(); scanRef.current?.focus() }, [loadCatalog])
 
+  // Store credit from a return or exchange (?cn=...)
+  useEffect(() => {
+    if (!cnId) { setCn(null); return }
+    supabase.from('credit_notes').select('id, cn_no, total_paise, applied_paise, refunded_paise').eq('id', cnId).maybeSingle()
+      .then(({ data }) => {
+        const bal = data ? data.total_paise - data.applied_paise - data.refunded_paise : 0
+        setCn(data && bal > 0 ? { id: data.id, cn_no: data.cn_no, balance: bal } : null)
+      })
+  }, [cnId])
+
+  // Invoice an online order (?order=...)
+  useEffect(() => {
+    if (!orderId) { setOrder(null); return }
+    ;(async () => {
+      const o = await supabase
+        .from('orders')
+        .select('id, order_no, status, sale_id, payment_type, state_code, channel, customer_name, customer_phone, shipping_paise')
+        .eq('id', orderId)
+        .maybeSingle()
+      const it = await supabase.from('order_items').select('variant_id, qty').eq('order_id', orderId)
+      if (o.error || it.error || !o.data) return setError((o.error ?? it.error)?.message ?? 'Order not found.')
+      if (o.data.sale_id || o.data.status === 'cancelled') return setError('This order already has an invoice, or it is cancelled.')
+      setOrder({ ...(o.data as Omit<OrderInfo, 'items'>), items: (it.data ?? []) as OrderInfo['items'] })
+    })()
+  }, [orderId])
+
+  useEffect(() => {
+    if (!order || catalog.length === 0 || orderFilled.current === order.id) return
+    orderFilled.current = order.id
+    const ls: Line[] = []
+    order.items.forEach((oi) => {
+      const v = catalog.find((x) => x.id === oi.variant_id)
+      if (v) ls.push({ v, qty: oi.qty, dVal: '', dUnit: 'rs', rate: null })
+    })
+    setLines(ls)
+    setPhone(order.customer_phone)
+    setCustName(order.customer_name)
+    setChannel(order.channel)
+    setPos(order.state_code)
+    setShip(order.shipping_paise > 0 ? toRupees(order.shipping_paise) : '')
+  }, [order, catalog])
+
   useEffect(() => {
     const digits = phone.replace(/\D/g, '').slice(-10)
     if (digits.length !== 10) return
@@ -87,12 +150,12 @@ export default function Billing() {
     setMsg('')
     const existing = lines.find((l) => l.v.id === v.id)
     if (existing) {
-      if (existing.qty + 1 > v.stock) {
-        setMsg(`Only ${v.stock} in stock for ${v.products.name} ${v.size} ${v.colour}`)
+      if (existing.qty + 1 > avail(v)) {
+        setMsg(`Only ${avail(v)} in stock for ${v.products.name} ${v.size} ${v.colour}`)
       } else {
         setLines(lines.map((l) => (l.v.id === v.id ? { ...l, qty: l.qty + 1 } : l)))
       }
-    } else if (v.stock < 1) {
+    } else if (avail(v) < 1) {
       setMsg(`${v.products.name} ${v.size} ${v.colour} is out of stock`)
     } else {
       setLines([...lines, { v, qty: 1, dVal: '', dUnit: 'rs', rate: null }])
@@ -114,8 +177,8 @@ export default function Billing() {
     setLines(lines.map((l) => (l.v.id === id ? { ...l, ...patch } : l)))
 
   const setQty = (l: Line, n: number) => {
-    const qty = Math.max(1, Math.min(Math.floor(n) || 1, l.v.stock))
-    if (n > l.v.stock) setMsg(`Only ${l.v.stock} in stock`)
+    const qty = Math.max(1, Math.min(Math.floor(n) || 1, avail(l.v)))
+    if (n > avail(l.v)) setMsg(`Only ${avail(l.v)} in stock`)
     updateLine(l.v.id, { qty })
   }
 
@@ -146,15 +209,24 @@ export default function Billing() {
       return { ...base[i], share: shares[i], total, sug, rate, taxable, gst, ...t }
     })
     const sum = (k: 'taxable' | 'cgst' | 'sgst' | 'igst') => rows.reduce((s, r) => s + r[k], 0)
+    // Shipping charge: price includes GST; rate follows the Settings choice (same rule as the database)
+    const shipPaise = toPaise(ship)
+    const shipRate = shippingRate(
+      settings?.shipping_gst_mode ?? 'highest', settings?.shipping_gst_rate ?? 18, rows.map((r) => r.rate), scheme === 'regular'
+    )
+    const sh = shipPaise > 0 ? splitInclusive(shipPaise, shipRate) : { taxable: 0, gst: 0 }
+    const shTax = splitTax(sh.gst, interState)
     return {
-      rows, subtotal, itemDisc, net, billDisc, total: net - billDisc,
-      taxable: sum('taxable'), cgst: sum('cgst'), sgst: sum('sgst'), igst: sum('igst'), interState,
+      rows, subtotal, itemDisc, net, billDisc, shipPaise, shipRate, shipGst: sh.gst, total: net - billDisc + shipPaise,
+      taxable: sum('taxable') + sh.taxable, cgst: sum('cgst') + shTax.cgst, sgst: sum('sgst') + shTax.sgst,
+      igst: sum('igst') + shTax.igst, interState,
     }
-  }, [lines, bdVal, bdUnit, scheme, shopState, posCode, rule])
+  }, [lines, bdVal, bdUnit, scheme, shopState, posCode, rule, ship, settings])
 
-  const paid = Object.values(pay).reduce((s, x) => s + toPaise(x), 0)
-  const remaining = calc.total - paid
-  const payAll = (mode: string) => setPay({ ...emptyPay, [mode]: toRupees(calc.total) })
+  const cnApply = cn ? Math.min(cn.balance, Math.max(calc.total, 0)) : 0
+  const paid = Object.values(pay).reduce((s, x) => s + toPaise(x), 0) + cnApply
+  const remaining = order ? 0 : calc.total - paid
+  const payAll = (mode: string) => setPay({ ...emptyPay, [mode]: toRupees(Math.max(calc.total - cnApply, 0)) })
 
   const qrAmount = toPaise(pay.upi) > 0 ? toPaise(pay.upi) : remaining > 0 ? remaining : calc.total
   const qrLink = settings?.upi_id && qrAmount > 0
@@ -163,7 +235,8 @@ export default function Billing() {
 
   const resetBill = () => {
     setLines([]); setQ(''); setBdVal(''); setBdUnit('rs'); setPay(emptyPay)
-    setPhone(''); setCustName(''); setChannel('shop'); setPos(''); setNote(''); setMsg(''); setError(''); setShowQr(false)
+    setPhone(''); setCustName(''); setChannel('shop'); setPos(''); setNote(''); setMsg(''); setError(''); setShowQr(false); setShip('')
+    if (cnId || orderId) setParams({}, { replace: true })
     scanRef.current?.focus()
   }
 
@@ -171,12 +244,12 @@ export default function Billing() {
     setError('')
     if (lines.length === 0) return
     if (remaining !== 0) return setError('Payments must add up exactly to the bill total.')
-    if (toPaise(pay.credit) > 0 && phone.replace(/\D/g, '').length < 10) {
+    if (!order && toPaise(pay.credit) > 0 && phone.replace(/\D/g, '').length < 10) {
       return setError('Enter the customer phone number for credit sales.')
     }
-    const payments = PAY_MODES
-      .map(([m]) => ({ mode: m, amount_paise: toPaise(pay[m]), reference: '' }))
-      .filter((p) => p.amount_paise > 0)
+    const payments = order
+      ? []
+      : PAY_MODES.map(([m]) => ({ mode: m, amount_paise: toPaise(pay[m]), reference: '' })).filter((p) => p.amount_paise > 0)
     setBusy(true)
     const { data, error: e } = await supabase.rpc('create_sale', {
       p_items: lines.map((l, i) => ({
@@ -189,6 +262,10 @@ export default function Billing() {
       p_channel: channel,
       p_note: note,
       p_place_of_supply: posCode,
+      p_credit_note_id: cn && cnApply > 0 ? cn.id : null,
+      p_shipping_paise: calc.shipPaise,
+      p_pay_rest_mode: order ? (order.payment_type === 'cod' ? 'credit' : restMode) : null,
+      p_order_id: order ? order.id : null,
     })
     setBusy(false)
     if (e) {
@@ -249,7 +326,7 @@ export default function Billing() {
                   <button
                     key={v.id}
                     onClick={() => addVariant(v)}
-                    disabled={v.stock < 1}
+                    disabled={avail(v) < 1}
                     className="flex w-full items-center justify-between gap-2 border-b px-3 py-2 text-left hover:bg-gray-50 disabled:opacity-40"
                   >
                     <span>
@@ -257,7 +334,7 @@ export default function Billing() {
                       <span className="text-gray-600">{[v.size, v.colour].filter(Boolean).join(' / ')}</span>
                     </span>
                     <span className="whitespace-nowrap text-sm">
-                      {formatINR(v.selling_price_paise)} · {v.stock < 1 ? 'out of stock' : `${v.stock} in stock`}
+                      {formatINR(v.selling_price_paise)} · {avail(v) < 1 ? 'out of stock' : `${avail(v)} in stock`}
                     </span>
                   </button>
                 ))}
@@ -298,7 +375,7 @@ export default function Billing() {
                         <td className="p-2">
                           <div className="font-medium">{l.v.products.name}</div>
                           <div className="text-xs text-gray-500">
-                            {[l.v.size, l.v.colour].filter(Boolean).join(' / ')} · {l.v.stock} in stock
+                            {[l.v.size, l.v.colour].filter(Boolean).join(' / ')} · {avail(l.v)} in stock
                           </div>
                         </td>
                         <td className="p-2 text-right whitespace-nowrap">{formatINR(l.v.selling_price_paise)}</td>
@@ -398,6 +475,13 @@ export default function Billing() {
               </span>
             </div>
             <div className="flex justify-between"><span>Bill discount amount</span><span>- {formatINR(calc.billDisc)}</span></div>
+            <div className="flex items-center justify-between gap-2">
+              <span>Shipping charge</span>
+              <input value={ship} inputMode="decimal" placeholder="0" onChange={(e) => setShip(e.target.value)} className="w-24 rounded border px-2 py-1" />
+            </div>
+            {calc.shipPaise > 0 && scheme === 'regular' && (
+              <div className="text-xs text-gray-500">GST on shipping at {calc.shipRate}%: {formatINR(calc.shipGst)} (included)</div>
+            )}
             <div className="flex justify-between border-t pt-2 text-xl font-semibold">
               <span>Total</span><span>{formatINR(calc.total)}</span>
             </div>
@@ -421,6 +505,33 @@ export default function Billing() {
 
           <div>
             <div className="mb-1 text-sm font-medium">Payment</div>
+            {cn && (
+              <p className="mb-2 rounded bg-blue-50 px-2 py-1 text-xs text-blue-900">
+                Store credit {cn.cn_no}: {formatINR(cn.balance)} available. {formatINR(cnApply)} will be taken off this bill.
+                <button onClick={() => setParams((p) => { p.delete('cn'); return p }, { replace: true })} className="ml-2 underline">remove</button>
+              </p>
+            )}
+            {order && (
+              <div className="mb-2 space-y-1 rounded border border-indigo-200 bg-indigo-50 px-2 py-2 text-xs text-indigo-900">
+                <div className="font-medium">Online order {order.order_no}</div>
+                {order.payment_type === 'cod' ? (
+                  <p>
+                    Cash on delivery: the full amount is recorded as due from the customer until the courier pays you. Then use
+                    "COD received" on the Orders page.
+                  </p>
+                ) : (
+                  <label className="block">
+                    Prepaid, received by{' '}
+                    <select value={restMode} onChange={(e) => setRestMode(e.target.value)} className="rounded border bg-white px-1 py-0.5">
+                      <option value="upi">UPI</option>
+                      <option value="card">Card</option>
+                      <option value="cash">Cash</option>
+                    </select>
+                  </label>
+                )}
+              </div>
+            )}
+            {!order && (<>
             <div className="mb-2 flex flex-wrap gap-1 text-xs">
               <span className="py-1 text-gray-500">Full amount:</span>
               {['cash', 'upi', 'card'].map((m) => (
@@ -443,6 +554,7 @@ export default function Billing() {
                 </label>
               ))}
             </div>
+            </>)}
             <p className={`mt-2 text-sm ${remaining === 0 && calc.total > 0 ? 'text-green-700' : 'text-amber-700'}`}>
               {calc.total === 0
                 ? 'Add items first.'

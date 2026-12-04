@@ -106,7 +106,7 @@ export default function Products() {
           {isOwner && (
             <>
               <button onClick={() => setModal({ type: 'new' })} className="rounded bg-gray-900 px-3 py-2 text-white">Add product</button>
-              <button onClick={() => setModal({ type: 'import' })} className="rounded border px-3 py-2">Import CSV</button>
+              <button onClick={() => setModal({ type: 'import' })} className="rounded border px-3 py-2">Import Excel / CSV</button>
             </>
           )}
           <button
@@ -173,6 +173,7 @@ export default function Products() {
                     {isOwner && <td className="p-2 text-right whitespace-nowrap">{formatINR(costs[v.id] ?? 0)}</td>}
                     <td className="p-2 text-right">
                       <span className={`rounded px-2 py-0.5 ${low ? 'bg-red-100 text-red-700' : ''}`}>{v.stock}</span>
+                      {v.reserved > 0 && <div className="text-xs text-amber-700">{v.reserved} reserved</div>}
                     </td>
                     {isOwner && (
                       <td className="p-2 whitespace-nowrap">

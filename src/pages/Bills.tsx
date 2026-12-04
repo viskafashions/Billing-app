@@ -4,6 +4,8 @@ import { useAuth } from '../lib/auth'
 import { formatINR } from '../lib/money'
 import { inputCls } from '../components/Field'
 import InvoicePrint from '../components/InvoicePrint'
+import ReturnModal from '../components/ReturnModal'
+import CreditNotePrint from '../components/CreditNotePrint'
 
 type Sale = {
   id: string; invoice_no: string; sale_date: string; channel: string; customer_name: string | null
@@ -26,6 +28,8 @@ export default function Bills() {
   const [items, setItems] = useState<Item[]>([])
   const [pays, setPays] = useState<Pay[]>([])
   const [printId, setPrintId] = useState<string | null>(null)
+  const [returnId, setReturnId] = useState<string | null>(null)
+  const [cnPrintId, setCnPrintId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     const from = new Date(`${date}T00:00:00+05:30`)
@@ -78,6 +82,8 @@ export default function Bills() {
       </p>
       {error && <p className="text-sm text-red-600">{error}</p>}
       {printId && <InvoicePrint saleId={printId} onClose={() => setPrintId(null)} />}
+      {returnId && <ReturnModal saleId={returnId} onClose={() => setReturnId(null)} onDone={load} onPrint={(id) => { setReturnId(null); setCnPrintId(id) }} />}
+      {cnPrintId && <CreditNotePrint cnId={cnPrintId} onClose={() => setCnPrintId(null)} />}
 
       <div className="overflow-x-auto rounded border bg-white">
         <table className="w-full text-left text-sm">
@@ -131,6 +137,11 @@ export default function Bills() {
                       <button onClick={() => setPrintId(s.id)} className="mr-2 mt-2 rounded border px-3 py-1 text-sm">
                         Print / share
                       </button>
+                      {s.status === 'completed' && (
+                        <button onClick={() => setReturnId(s.id)} className="mr-2 mt-2 rounded border px-3 py-1 text-sm">
+                          Return / exchange
+                        </button>
+                      )}
                       {role === 'owner' && s.status === 'completed' && (
                         <button onClick={() => cancel(s)} className="mt-2 rounded border border-red-300 px-3 py-1 text-sm text-red-700">
                           Cancel bill
