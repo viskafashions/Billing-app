@@ -13,8 +13,8 @@ select cron.schedule(
   '* * * * *',
   $job$
     select net.http_post(
-      url := 'https://YOUR-PROJECT-REF.supabase.co/functions/v1/shopify-sync',
-      headers := jsonb_build_object('Content-Type', 'application/json', 'x-sync-secret', 'YOUR-SYNC-SECRET'),
+      url := 'https://luhnnwxpsrwkknztxuoc.supabase.co/functions/v1/shopify-sync',
+      headers := jsonb_build_object('Content-Type', 'application/json', 'x-sync-secret', '7cd168a98a1ec17a1b6959e06cdb17dd29ffea698592f7d8'),
       body := '{"action":"process"}'::jsonb
     )
     where exists (select 1 from public.shopify_stock_queue);
