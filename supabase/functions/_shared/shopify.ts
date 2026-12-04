@@ -8,6 +8,14 @@ export function shopHost(): string {
   return raw.includes('.') ? raw : `${raw}.myshopify.com`
 }
 
+const UA = 'ShopBillingSync/1.0 (Supabase Edge Function)'
+
+/** Shopify sometimes answers with a web page instead of data; show a short readable text instead of the page's code. */
+function plain(t: string): string {
+  const title = /<title>([^<]*)<\/title>/i.exec(t)?.[1]
+  return title ? `web page titled "${title}"` : t.slice(0, 300)
+}
+
 let cached: { token: string; scope: string; exp: number } | null = null
 
 /** Short-lived (24 hour) access token for your own store, from the app's Client ID and Secret. */
@@ -18,7 +26,7 @@ export async function getToken(): Promise<{ token: string; scope: string }> {
   if (!id || !secret) throw new Error('SHOPIFY_CLIENT_ID or SHOPIFY_CLIENT_SECRET secret is not set')
   const res = await fetch(`https://${shopHost()}/admin/oauth/access_token`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', 'User-Agent': UA },
     body: new URLSearchParams({ grant_type: 'client_credentials', client_id: id, client_secret: secret }),
   })
   const text = await res.text()
@@ -26,7 +34,7 @@ export async function getToken(): Promise<{ token: string; scope: string }> {
     const hint = text.includes('shop_not_permitted')
       ? ' (the app and the store must belong to the same Shopify organization)'
       : ''
-    throw new Error(`Shopify refused the token request (${res.status})${hint}: ${text.slice(0, 300)}`)
+    throw new Error(`Shopify refused the token request (${res.status}) at ${shopHost()}${hint}: ${plain(text)}`)
   }
   const j = JSON.parse(text) as { access_token: string; scope?: string; expires_in?: number }
   cached = { token: j.access_token, scope: j.scope ?? '', exp: Date.now() + (j.expires_in ?? 86399) * 1000 }
@@ -38,7 +46,7 @@ export async function gql<T = Record<string, unknown>>(query: string, variables:
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(`https://${shopHost()}/admin/api/${API_VERSION}/graphql.json`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': token },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': UA, 'X-Shopify-Access-Token': token },
       body: JSON.stringify({ query, variables }),
     })
     if ((res.status === 429 || res.status >= 500) && attempt < 2) {
@@ -46,7 +54,7 @@ export async function gql<T = Record<string, unknown>>(query: string, variables:
       continue
     }
     const text = await res.text()
-    if (!res.ok) throw new Error(`Shopify error ${res.status}: ${text.slice(0, 300)}`)
+    if (!res.ok) throw new Error(`Shopify error ${res.status}: ${plain(text)}`)
     const j = JSON.parse(text) as { data?: T; errors?: unknown }
     if (j.errors) throw new Error(`Shopify said: ${JSON.stringify(j.errors).slice(0, 500)}`)
     return j.data as T
