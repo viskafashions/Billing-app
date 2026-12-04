@@ -26,18 +26,21 @@ Deno.serve(async (req) => {
   const given = req.headers.get('x-sync-secret') ?? ''
   const isCron = !!secret && !!given && safeEqual(given, secret)
   let isOwner = false
+  let why = 'no login token was sent'
   if (!isCron) {
     const jwt = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '')
     if (jwt) {
-      const { data } = await db.auth.getUser(jwt)
+      const { data, error } = await db.auth.getUser(jwt)
       const uid = data?.user?.id
-      if (uid) {
+      if (!uid) why = `the login token was not accepted (${error?.message ?? 'unknown'})`
+      else {
         const p = await db.from('profiles').select('role').eq('id', uid).maybeSingle()
         isOwner = p.data?.role === 'owner'
+        why = isOwner ? '' : p.error ? `could not read your profile (${p.error.message})` : `your role is "${p.data?.role ?? 'not found'}", not owner`
       }
     }
   }
-  if (!isOwner && !(isCron && action === 'process')) return json({ ok: false, error: 'Not allowed' }, 401)
+  if (!isOwner && !(isCron && action === 'process')) return json({ ok: false, error: `Not allowed: ${why}` }, 401)
 
   try {
     switch (action) {
