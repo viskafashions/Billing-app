@@ -63,7 +63,12 @@ export default function Shopify() {
     const { data, error } = await supabase.functions.invoke('shopify-sync', { body: { action } })
     setBusy('')
     if (error) {
-      setResult({ action, reply: { ok: false, error: `${error.message}. Is the shopify-sync function deployed (see SHOPIFY-SETUP.md, part C)?` } })
+      let detail = ''
+      try {
+        const ctx = (error as { context?: Response }).context
+        if (ctx && typeof ctx.text === 'function') detail = `[HTTP ${ctx.status}] ${(await ctx.text()).slice(0, 400)}`
+      } catch { /* ignore */ }
+      setResult({ action, reply: { ok: false, error: `${error.message}${detail ? ' ' + detail : ''}. If this says 404 or NOT_FOUND, deploy shopify-sync (SHOPIFY-SETUP.md part C).` } })
     } else {
       setResult({ action, reply: (data ?? { ok: false, error: 'No answer' }) as Reply })
     }
