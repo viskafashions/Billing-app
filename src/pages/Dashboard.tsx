@@ -63,7 +63,7 @@ export default function Dashboard() {
             .gte('note_date', start).lt('note_date', end).order('id').range(a, b)),
         fetchPaged<StockRow>((a, b) =>
           supabase.from('variants').select('id, size, colour, sku, stock, reserved, low_stock_level, products(name)')
-            .eq('active', true).lte('stock', 50).order('id').range(a, b)),
+            .eq('active', true).eq('is_service', false).lte('stock', 50).order('id').range(a, b)),
         fetchPaged<OrderRow>((a, b) =>
           supabase.from('orders').select('id, status').in('status', ['new', 'packed', 'shipped']).order('id').range(a, b)),
         fetchPaged<OrderRow>((a, b) =>

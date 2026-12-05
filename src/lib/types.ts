@@ -20,5 +20,6 @@ export type Variant = {
   reserved: number // held for online orders
   low_stock_level: number
   active: boolean
+  is_service?: boolean // a service (stitching etc.): no stock, price can change on the bill
   products: ProductInfo
 }

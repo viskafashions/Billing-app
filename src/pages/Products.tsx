@@ -52,6 +52,7 @@ export default function Products() {
           .from('variants')
           .select('*, products(id, name, brand, category, hsn_code, gst_rate)')
           .eq('active', true)
+          .eq('is_service', false)
           .order('created_at', { ascending: false })
           .order('id')
           .range(a, b)

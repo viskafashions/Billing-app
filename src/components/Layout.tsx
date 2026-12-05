@@ -10,6 +10,7 @@ const links = [
   { to: '/customers', label: 'Customers', ownerOnly: false },
   { to: '/purchases', label: 'Purchases', ownerOnly: true },
   { to: '/orders', label: 'Online orders', ownerOnly: false },
+  { to: '/services', label: 'Services', ownerOnly: true },
   { to: '/shopify', label: 'Shopify', ownerOnly: true },
   { to: '/reports', label: 'Reports', ownerOnly: true },
   { to: '/settings', label: 'Settings', ownerOnly: true },

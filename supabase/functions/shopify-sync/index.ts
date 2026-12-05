@@ -113,7 +113,7 @@ async function match() {
     after = d.productVariants.pageInfo.endCursor
   }
 
-  const ours = await fetchAll<{ id: string; sku: string; active: boolean }>('variants', 'id, sku, active', 'id')
+  const ours = (await fetchAll<{ id: string; sku: string; active: boolean; is_service: boolean }>('variants', 'id, sku, active, is_service', 'id')).filter((v) => !v.is_service)
   const shopBySku = new Map<string, SVariant[]>()
   let noSku = 0
   for (const v of theirs) {

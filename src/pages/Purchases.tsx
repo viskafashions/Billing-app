@@ -45,7 +45,7 @@ export default function Purchases() {
       if (s.error) throw new Error(s.error.message)
       setSuppliers((s.data ?? []) as Supplier[])
       const variants = await fetchPaged<Variant>((a, b) =>
-        supabase.from('variants').select('*, products(id, name, brand, category, hsn_code, gst_rate)').eq('active', true).order('id').range(a, b)
+        supabase.from('variants').select('*, products(id, name, brand, category, hsn_code, gst_rate)').eq('active', true).eq('is_service', false).order('id').range(a, b)
       )
       setCatalog(variants)
       const c = await fetchPaged<{ variant_id: string; purchase_cost_paise: number }>((a, b) =>

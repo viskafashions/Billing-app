@@ -12,6 +12,7 @@ import Purchases from './pages/Purchases'
 import Orders from './pages/Orders'
 import { SettingsProvider } from './lib/settings'
 import Reports from './pages/Reports'
+import Services from './pages/Services'
 import Shopify from './pages/Shopify'
 import ShopifyHistory from './pages/ShopifyHistory'
 
@@ -47,6 +48,7 @@ export default function App() {
         <Route path="/customers" element={<Customers />} />
         <Route path="/purchases" element={ownerOnly(<Purchases />)} />
         <Route path="/orders" element={<Orders />} />
+        <Route path="/services" element={ownerOnly(<Services />)} />
         <Route path="/shopify" element={ownerOnly(<Shopify />)} />
         <Route path="/shopify/history" element={ownerOnly(<ShopifyHistory />)} />
         <Route path="/reports" element={ownerOnly(<Reports />)} />

@@ -8,13 +8,15 @@ import { allocateBillDiscount, ruleFor, shippingRate, splitInclusive, splitTax, 
 import { STATES } from '../lib/states'
 import { upiLink } from '../lib/share'
 import { useSettings } from '../lib/settings'
+import { useAuth } from '../lib/auth'
 import type { Variant } from '../lib/types'
 import { inputCls } from '../components/Field'
 import UpiQr from '../components/UpiQr'
 import InvoicePrint from '../components/InvoicePrint'
 
 // rate: null means "use the suggested rate"; a number means the cashier chose it
-type Line = { v: Variant; qty: number; dVal: string; dUnit: Unit; rate: number | null }
+// price: '' means "use the list price"; text means the price typed on the bill (rupees)
+type Line = { v: Variant; qty: number; dVal: string; dUnit: Unit; rate: number | null; price: string }
 type Done = { invoice_no: string; total_paise: number; sale_id: string }
 type OrderInfo = {
   id: string; order_no: string; payment_type: 'cod' | 'prepaid'; state_code: string; channel: string
@@ -27,6 +29,8 @@ const todayIST = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/
 
 export default function Billing() {
   const { settings, rules, loading: settingsLoading } = useSettings()
+  const { role } = useAuth()
+  const isOwner = role === 'owner'
   const [catalog, setCatalog] = useState<Variant[]>([])
   const [loadErr, setLoadErr] = useState('')
   const [lines, setLines] = useState<Line[]>([])
@@ -61,7 +65,11 @@ export default function Billing() {
     order?.items.forEach((i) => { m[i.variant_id] = (m[i.variant_id] ?? 0) + i.qty })
     return m
   }, [order])
-  const avail = (v: Variant) => v.stock - v.reserved + (heldByOrder[v.id] ?? 0)
+  // Services have no stock, so there is always "enough"
+  const avail = (v: Variant) => (v.is_service ? 999999 : v.stock - v.reserved + (heldByOrder[v.id] ?? 0))
+  // The price actually charged for one piece. Services: anyone may change it. Products: only the owner.
+  const unitPaise = (l: Line) => (l.price.trim() !== '' ? toPaise(l.price) : l.v.selling_price_paise)
+  const canEditPrice = (l: Line) => !!l.v.is_service || isOwner
 
   const scheme = settings?.gst_scheme ?? 'regular'
   const shopState = settings?.state_code ?? ''
@@ -119,7 +127,7 @@ export default function Billing() {
     const ls: Line[] = []
     order.items.forEach((oi) => {
       const v = catalog.find((x) => x.id === oi.variant_id)
-      if (v) ls.push({ v, qty: oi.qty, dVal: '', dUnit: 'rs', rate: null })
+      if (v) ls.push({ v, qty: oi.qty, dVal: '', dUnit: 'rs', rate: null, price: '' })
     })
     setLines(ls)
     setPhone(order.customer_phone)
@@ -138,6 +146,8 @@ export default function Billing() {
       if (data?.name) setCustName((cur) => cur || data.name)
     })
   }, [phone])
+
+  const services = useMemo(() => catalog.filter((v) => v.is_service), [catalog])
 
   const results = useMemo(() => {
     const t = q.trim().toLowerCase()
@@ -161,7 +171,7 @@ export default function Billing() {
     } else if (avail(v) < 1) {
       setMsg(`${v.products.name} ${v.size} ${v.colour} is out of stock`)
     } else {
-      setLines([...lines, { v, qty: 1, dVal: '', dUnit: 'rs', rate: null }])
+      setLines([...lines, { v, qty: 1, dVal: '', dUnit: 'rs', rate: null, price: '' }])
     }
     setQ('')
     scanRef.current?.focus()
@@ -188,7 +198,7 @@ export default function Billing() {
   // Everything on screen is computed here, with the same formulas the database uses
   const calc = useMemo(() => {
     const base = lines.map((l) => {
-      const gross = l.qty * l.v.selling_price_paise
+      const gross = l.qty * unitPaise(l)
       const d = discountPaise(l.dVal, l.dUnit, gross)
       return { gross, d, net: gross - d }
     })
@@ -246,6 +256,7 @@ export default function Billing() {
   const save = async () => {
     setError('')
     if (lines.length === 0) return
+    if (lines.some((l) => unitPaise(l) <= 0)) return setError('Every item must have a price above zero.')
     if (remaining !== 0) return setError('Payments must add up exactly to the bill total.')
     if (!order && toPaise(pay.credit) > 0 && phone.replace(/\D/g, '').length < 10) {
       return setError('Enter the customer phone number for credit sales.')
@@ -257,6 +268,7 @@ export default function Billing() {
     const { data, error: e } = await supabase.rpc('create_sale', {
       p_items: lines.map((l, i) => ({
         variant_id: l.v.id, qty: l.qty, discount_paise: calc.rows[i].d, gst_rate: calc.rows[i].rate,
+        ...(l.price.trim() !== '' && unitPaise(l) !== l.v.selling_price_paise ? { unit_price_paise: unitPaise(l) } : {}),
       })),
       p_payments: payments,
       p_bill_discount_paise: calc.billDisc,
@@ -281,7 +293,7 @@ export default function Billing() {
     loadCatalog()
   }
 
-  const canSave = lines.length > 0 && remaining === 0 && calc.total > 0 && !busy && !!settings
+  const canSave = lines.length > 0 && lines.every((l) => unitPaise(l) > 0) && remaining === 0 && calc.total > 0 && !busy && !!settings
   const zone = rule ? unclearZone(rule) : null
 
   return (
@@ -337,7 +349,7 @@ export default function Billing() {
                       <span className="text-gray-600">{[v.size, v.colour].filter(Boolean).join(' / ')}</span>
                     </span>
                     <span className="whitespace-nowrap text-sm">
-                      {formatINR(v.selling_price_paise)} · {avail(v) < 1 ? 'out of stock' : `${avail(v)} in stock`}
+                      {formatINR(v.selling_price_paise)} · {v.is_service ? 'service' : avail(v) < 1 ? 'out of stock' : `${avail(v)} in stock`}
                     </span>
                   </button>
                 ))}
@@ -345,6 +357,16 @@ export default function Billing() {
             )}
           </div>
           {msg && <p className="text-sm text-amber-700">{msg}</p>}
+          {services.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-gray-600">Services:</span>
+              {services.map((v) => (
+                <button key={v.id} onClick={() => addVariant(v)} className="rounded border bg-white px-3 py-1 text-sm hover:bg-gray-50">
+                  {v.products.name} <span className="text-gray-500">{formatINR(v.selling_price_paise)}</span>
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="overflow-x-auto rounded border bg-white">
             <table className="w-full text-left text-sm">
@@ -378,10 +400,26 @@ export default function Billing() {
                         <td className="p-2">
                           <div className="font-medium">{l.v.products.name}</div>
                           <div className="text-xs text-gray-500">
-                            {[l.v.size, l.v.colour].filter(Boolean).join(' / ')} · {avail(l.v)} in stock
+                            {l.v.is_service ? 'Service' : `${[l.v.size, l.v.colour].filter(Boolean).join(' / ')} · ${avail(l.v)} in stock`}
                           </div>
                         </td>
-                        <td className="p-2 text-right whitespace-nowrap">{formatINR(l.v.selling_price_paise)}</td>
+                        <td className="p-2 text-right whitespace-nowrap">
+                          {canEditPrice(l) ? (
+                            <div>
+                              <input
+                                value={l.price}
+                                inputMode="decimal"
+                                placeholder={toRupees(l.v.selling_price_paise)}
+                                onFocus={(e) => e.target.select()}
+                                onChange={(e) => updateLine(l.v.id, { price: e.target.value })}
+                                className="w-24 rounded border px-2 py-1 text-right"
+                              />
+                              {l.price.trim() !== '' && unitPaise(l) !== l.v.selling_price_paise && (
+                                <div className="text-xs text-amber-700">list price {formatINR(l.v.selling_price_paise)}</div>
+                              )}
+                            </div>
+                          ) : formatINR(l.v.selling_price_paise)}
+                        </td>
                         <td className="p-2">
                           <div className="flex items-center gap-1">
                             <button onClick={() => setQty(l, l.qty - 1)} className="rounded border px-2 py-1">-</button>

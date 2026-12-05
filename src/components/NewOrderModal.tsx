@@ -30,7 +30,7 @@ export default function NewOrderModal({ onClose, onDone }: { onClose: () => void
 
   useEffect(() => {
     fetchPaged<Variant>((a, b) =>
-      supabase.from('variants').select('*, products(id, name, brand, category, hsn_code, gst_rate)').eq('active', true).order('id').range(a, b)
+      supabase.from('variants').select('*, products(id, name, brand, category, hsn_code, gst_rate)').eq('active', true).eq('is_service', false).order('id').range(a, b)
     ).then(setCatalog).catch((e) => setError((e as Error).message))
   }, [])
 
