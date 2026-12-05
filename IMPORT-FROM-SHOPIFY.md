@@ -1,5 +1,6 @@
 # Import products from a Shopify export
 
+0. Copy ALL files of this zip into your project (src/lib/importRows.ts is included on purpose: the import dialog needs this exact version).
 1. Shopify admin > Products > Export > "All products" > "CSV for Excel, Numbers, or other spreadsheet programs" > Export. Download the file.
 2. In the billing app: Products > Import CSV > choose that file. The app recognises it and converts it.
 3. Read the green/red summary. Rows with problems are listed with their row number IN YOUR SHOPIFY FILE. Fix them in the file or in Shopify, then choose the file again.

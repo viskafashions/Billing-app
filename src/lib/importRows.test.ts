@@ -68,6 +68,27 @@ describe('parseCsv', () => {
   })
 })
 
+describe('SKU required', () => {
+  const header = ['name', 'size', 'mrp', 'price', 'sku', 'barcode']
+  const go = (rows: string[][]) => validateRows(rows, mapHeader(header).index, RATES, { requireSku: true })
+  it('rejects an empty SKU', () => {
+    expect(go([['A', 'M', '100', '90', '', '']]).errors[0]).toContain('SKU is empty')
+  })
+  it('uses the SKU as the barcode when the barcode is empty', () => {
+    const r = go([['A', 'M', '100', '90', 'SH-001', '']])
+    expect(r.errors).toEqual([])
+    expect(r.ok[0]).toMatchObject({ sku: 'SH-001', barcode: 'SH-001' })
+  })
+  it('keeps a barcode when one is given', () => {
+    expect(go([['A', 'M', '100', '90', 'SH-001', '8901234567890']]).ok[0]).toMatchObject({ barcode: '8901234567890' })
+  })
+  it('catches a repeated SKU, even with different case', () => {
+    const r = go([['A', 'M', '100', '90', 'sh-001', ''], ['B', 'M', '100', '90', 'SH-001', '']])
+    expect(r.ok).toHaveLength(1)
+    expect(r.errors[0]).toContain('SKU already used in row 2')
+  })
+})
+
 describe('cellText', () => {
   it('turns numbers and blanks into text', () => {
     expect(cellText(6205)).toBe('6205')

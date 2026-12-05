@@ -53,7 +53,8 @@ const isInt = (n: number) => Number.isInteger(n)
 export function validateRows(
   rows: string[][],
   index: Partial<Record<Col, number>>,
-  allowedRates: number[]
+  allowedRates: number[],
+  opts: { requireSku?: boolean } = {}
 ): { ok: ImportRow[]; errors: string[] } {
   const ok: ImportRow[] = []
   const errors: string[] = []
@@ -107,7 +108,10 @@ export function validateRows(
     }
 
     const size = get('size'), colour = get('colour'), brand = get('brand')
-    const sku = get('sku'), barcode = get('barcode')
+    const sku = get('sku')
+    // Barcode left empty = use the SKU, so labels and scanning match the shop's own codes
+    const barcode = get('barcode') || (opts.requireSku ? sku : '')
+    if (opts.requireSku && !sku) bad.push('SKU is empty')
 
     if (name) {
       const pkey = `${name.toLowerCase()}|${brand.toLowerCase()}`
