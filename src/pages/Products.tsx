@@ -41,6 +41,8 @@ export default function Products() {
   const [lowOnly, setLowOnly] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [modal, setModal] = useState<ModalState>(null)
+  const [removing, setRemoving] = useState(false)
+  const [removeMsg, setRemoveMsg] = useState('')
 
   const load = useCallback(async () => {
     setError('')
@@ -85,6 +87,27 @@ export default function Products() {
   const lowCount = rows.filter((v) => v.stock <= v.low_stock_level).length
   const selectedVariants = rows.filter((v) => selected.has(v.id))
 
+
+  // Delete products that were never used. Anything that is on a bill, purchase or order is hidden instead, so old bills stay correct.
+  const removeItems = async (ids: string[]) => {
+    if (ids.length === 0) return
+    const many = ids.length >= 20
+    const ok = window.confirm(
+      `Delete ${ids.length} item(s)?\n\nItems that were never sold, bought or ordered are deleted for good. ` +
+      `Items that appear on any bill, purchase or order are only hidden, so old bills stay correct.`
+    )
+    if (!ok) return
+    if (many && window.prompt(`You are removing ${ids.length} items. Type DELETE to confirm.`) !== 'DELETE') return
+    setRemoving(true); setRemoveMsg('')
+    const { data, error } = await supabase.rpc('remove_variants', { p_ids: ids })
+    setRemoving(false)
+    if (error) { setRemoveMsg(`Could not delete: ${error.message}`); return }
+    const r = data as { deleted: number; hidden: number; products_removed: number }
+    setRemoveMsg(`Deleted ${r.deleted} item(s)${r.hidden ? `. ${r.hidden} item(s) have bills or orders, so they were hidden instead` : ''}.`)
+    setSelected(new Set())
+    load()
+  }
+
   const toggle = (id: string) => {
     const s = new Set(selected)
     s.has(id) ? s.delete(id) : s.add(id)
@@ -108,6 +131,15 @@ export default function Products() {
               <button onClick={() => setModal({ type: 'new' })} className="rounded bg-gray-900 px-3 py-2 text-white">Add product</button>
               <button onClick={() => setModal({ type: 'import' })} className="rounded border px-3 py-2">Import Excel / CSV</button>
             </>
+          )}
+          {isOwner && (
+            <button
+              onClick={() => removeItems(Array.from(selected))}
+              disabled={selected.size === 0 || removing}
+              className="rounded border border-red-300 px-3 py-2 text-red-700 disabled:opacity-40"
+            >
+              {removing ? 'Deleting...' : `Delete selected (${selected.size})`}
+            </button>
           )}
           <button
             onClick={() => setModal({ type: 'labels' })}
@@ -135,6 +167,7 @@ export default function Products() {
         className="w-full rounded border px-3 py-2"
       />
 
+      {removeMsg && <p className="rounded bg-gray-100 p-2 text-sm">{removeMsg}</p>}
       {error && <p className="text-sm text-red-600">{error}</p>}
       {loading ? (
         <p className="text-gray-500">Loading...</p>
@@ -173,12 +206,12 @@ export default function Products() {
                     {isOwner && <td className="p-2 text-right whitespace-nowrap">{formatINR(costs[v.id] ?? 0)}</td>}
                     <td className="p-2 text-right">
                       <span className={`rounded px-2 py-0.5 ${low ? 'bg-red-100 text-red-700' : ''}`}>{v.stock}</span>
-                      {v.reserved > 0 && <div className="text-xs text-amber-700">{v.reserved} reserved</div>}
                     </td>
                     {isOwner && (
                       <td className="p-2 whitespace-nowrap">
                         <button onClick={() => setModal({ type: 'edit', v })} className="mr-1 rounded border px-2 py-1">Edit</button>
-                        <button onClick={() => setModal({ type: 'stock', v })} className="rounded border px-2 py-1">Stock</button>
+                        <button onClick={() => setModal({ type: 'stock', v })} className="mr-1 rounded border px-2 py-1">Stock</button>
+                        <button onClick={() => removeItems([v.id])} disabled={removing} className="rounded border border-red-300 px-2 py-1 text-red-700">Delete</button>
                       </td>
                     )}
                   </tr>
