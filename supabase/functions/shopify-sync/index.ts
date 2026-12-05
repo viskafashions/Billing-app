@@ -286,7 +286,6 @@ type GOrder = {
   email: string | null; phone: string | null; paymentGatewayNames: string[]; test: boolean
   totalPriceSet: { shopMoney: { amount: string } }; totalDiscountsSet: { shopMoney: { amount: string } }
   totalShippingPriceSet: { shopMoney: { amount: string } }
-  customer: { firstName: string | null; lastName: string | null; phone: string | null; email: string | null } | null
   shippingAddress: { name: string | null; phone: string | null; city: string | null; province: string | null; zip: string | null } | null
   billingAddress: { name: string | null; phone: string | null; city: string | null; province: string | null; zip: string | null } | null
   lineItems: { nodes: { title: string; variantTitle: string | null; sku: string | null; quantity: number; originalUnitPriceSet: { shopMoney: { amount: string } } }[] }
@@ -298,7 +297,6 @@ const HISTORY_QUERY = `query($after: String) {
       legacyResourceId name createdAt cancelledAt displayFinancialStatus displayFulfillmentStatus currencyCode email phone
       paymentGatewayNames test
       totalPriceSet { shopMoney { amount } } totalDiscountsSet { shopMoney { amount } } totalShippingPriceSet { shopMoney { amount } }
-      customer { firstName lastName phone email }
       shippingAddress { name phone city province zip }
       billingAddress { name phone city province zip }
       lineItems(first: 30) { nodes { title variantTitle sku quantity originalUnitPriceSet { shopMoney { amount } } } }
@@ -325,11 +323,11 @@ async function importHistory(cursor: string | null) {
     if (!d) throw new Error('Shopify kept saying "too many requests". Press the button again in a minute.')
     const rows = d.orders.nodes.map((o) => {
       const sa = o.shippingAddress ?? o.billingAddress
-      const phone = (sa?.phone ?? o.phone ?? o.customer?.phone ?? o.billingAddress?.phone ?? '').replace(/\D/g, '')
-      const cname = sa?.name || [o.customer?.firstName, o.customer?.lastName].filter(Boolean).join(' ') || null
+      const phone = (sa?.phone ?? o.phone ?? o.billingAddress?.phone ?? '').replace(/\D/g, '')
+      const cname = sa?.name || o.billingAddress?.name || null
       return {
         shopify_order_id: o.legacyResourceId, name: o.name, ordered_at: o.createdAt, cancelled_at: o.cancelledAt,
-        customer_name: cname, phone: phone ? phone.slice(-10) : null, email: o.email ?? o.customer?.email ?? null,
+        customer_name: cname, phone: phone ? phone.slice(-10) : null, email: o.email ?? null,
         city: sa?.city ?? null, state: sa?.province ?? null, pincode: sa?.zip ?? null,
         total_paise: toPaise(o.totalPriceSet.shopMoney.amount) ?? 0,
         discount_paise: toPaise(o.totalDiscountsSet.shopMoney.amount) ?? 0,

@@ -3,8 +3,9 @@ import Modal from './Modal'
 import { supabase } from '../lib/supabase'
 import { useSettings } from '../lib/settings'
 import { COLUMNS, cellText, mapHeader, parseCsv, validateRows, type ImportRow } from '../lib/importRows'
+import { convertShopifyExport, isShopifyExport, relabel } from '../lib/shopifyCsv'
 
-const CSV_SAMPLE = COLUMNS.join(',') + '\nCotton Shirt,Raymond,Shirts,6205,M,Blue,,,1499,1299,800,10,2,auto\n'
+const CSV_SAMPLE = COLUMNS.join(',') + '\nCotton Shirt,Raymond,Shirts,6205,M,Blue,SH-001-M-BL,,1499,1299,800,10,2,auto\n'
 
 export default function ImportCsvModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const { settings } = useSettings()
@@ -18,6 +19,9 @@ export default function ImportCsvModal({ onClose, onDone }: { onClose: () => voi
   const [progress, setProgress] = useState(0)
   const [runErrors, setRunErrors] = useState<string[]>([])
   const [okCount, setOkCount] = useState<number | null>(null)
+  const [rawTable, setRawTable] = useState<string[][] | null>(null)
+  const [includeInactive, setIncludeInactive] = useState(false)
+  const [shopifyFile, setShopifyFile] = useState(false)
 
   const reset = () => {
     setValid([]); setProblems([]); setNotes([]); setTotal(0); setRunErrors([]); setOkCount(null)
@@ -25,6 +29,7 @@ export default function ImportCsvModal({ onClose, onDone }: { onClose: () => voi
 
   const onFile = async (file: File | undefined) => {
     reset()
+    setRawTable(null)
     if (!file) return
     setFileName(file.name)
     const lower = file.name.toLowerCase()
@@ -45,19 +50,39 @@ export default function ImportCsvModal({ onClose, onDone }: { onClose: () => voi
       return setProblems(['Could not read this file. Make sure it is a normal .xlsx file and not password protected.'])
     }
     if (table.length < 2) return setProblems(['The sheet has no product rows. Row 1 must be the column names, products start on row 2.'])
+    setRawTable(table)
+    prepare(table, includeInactive)
+  }
+
+  // Turns the sheet into checked rows. A Shopify product export is converted first.
+  const prepare = (table: string[][], withInactive: boolean) => {
+    setValid([]); setProblems([]); setNotes([]); setTotal(0)
+    let sources: number[] | null = null
+    const extra: string[] = []
+    setShopifyFile(false)
+    if (isShopifyExport(table[0])) {
+      const c = convertShopifyExport(table, { includeInactive: withInactive })
+      setShopifyFile(true)
+      table = c.table
+      sources = c.sources
+      extra.push(`Shopify export recognised: ${c.stats.variants} variant(s) of ${c.stats.products} product(s). Barcodes will be the SKU.`, ...c.notes)
+      if (table.length < 2) { setNotes(extra); return setProblems(['No variants found in this Shopify file.']) }
+    }
 
     const { index, unknown } = mapHeader(table[0])
-    const missing = (['name', 'mrp', 'price'] as const).filter((c) => index[c] === undefined)
+    const missing = (['name', 'sku', 'mrp', 'price'] as const).filter((c) => index[c] === undefined)
     if (missing.length) {
       return setProblems([`Column(s) missing in row 1: ${missing.join(', ')}. Use the template for the exact names.`])
     }
-    if (unknown.length) setNotes([`These columns are not used and were ignored: ${unknown.join(', ')}`])
+    const notes2 = [...extra]
+    if (!sources && unknown.length) notes2.push(`These columns are not used and were ignored: ${unknown.join(', ')}`)
+    setNotes(notes2)
 
     const body = table.slice(1)
-    const res = validateRows(body, index, allowed)
+    const res = validateRows(body, index, allowed, { requireSku: true })
     setTotal(body.length)
-    setValid(res.ok)
-    setProblems(res.errors)
+    setValid(sources ? res.ok.map((r) => ({ ...r, line: sources![r.line - 2] ?? r.line })) : res.ok)
+    setProblems(sources ? res.errors.map((e) => relabel(e, sources!)) : res.errors)
   }
 
   const downloadCsv = () => {
@@ -92,7 +117,7 @@ export default function ImportCsvModal({ onClose, onDone }: { onClose: () => voi
         }
       }
       const { error } = await supabase.rpc('save_variant', {
-        p_id: null, p_product_id: pid, p_size: r.size, p_colour: r.colour, p_sku: r.sku, p_barcode: r.barcode,
+        p_id: null, p_product_id: pid, p_size: r.size, p_colour: r.colour, p_sku: r.sku, p_barcode: r.barcode || r.sku,
         p_mrp_paise: Math.round(r.mrp * 100), p_price_paise: Math.round(r.price * 100), p_cost_paise: Math.round(r.cost * 100),
         p_low_stock: r.low_stock ?? 2, p_opening_stock: r.stock,
       })
@@ -110,8 +135,9 @@ export default function ImportCsvModal({ onClose, onDone }: { onClose: () => voi
     <Modal title="Import products from Excel" onClose={onClose} wide>
       <div className="space-y-3 text-sm">
         <p>
-          Fill the Excel template with one row per size and colour, then choose the file below. Only <b>name</b>, <b>mrp</b> and{' '}
-          <b>price</b> are required. Leave sku and barcode empty to create them automatically. Prices are in rupees, with GST included.
+          Fill the Excel template with one row per size and colour, then choose the file below. <b>name</b>, <b>sku</b>, <b>mrp</b>{' '}
+          and <b>price</b> are required. Every SKU must be different. If you leave <b>barcode</b> empty, the SKU is used as the barcode,
+          so your labels and scanner use your own codes. Prices are in rupees, with GST included.
         </p>
         <div className="flex flex-wrap gap-2">
           <a href="/products-template.xlsx" download className="rounded border px-3 py-1">Download Excel template</a>
@@ -119,7 +145,17 @@ export default function ImportCsvModal({ onClose, onDone }: { onClose: () => voi
         </div>
         <input type="file" accept=".xlsx,.csv" onChange={(e) => onFile(e.target.files?.[0])} />
         <p className="text-xs text-gray-500">
-          Barcodes or HSN codes that start with 0 must be formatted as Text in Excel, or Excel drops the zero. Items whose size and
+          Coming from Shopify? In Shopify admin go to <b>Products &gt; Export</b>, choose "All products" and "CSV for Excel, Numbers, or other spreadsheet programs",
+          and choose that file here. It is converted automatically. Error row numbers match the rows of your Shopify file.
+        </p>
+        {shopifyFile && (
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={includeInactive} onChange={(e) => { setIncludeInactive(e.target.checked); if (rawTable) prepare(rawTable, e.target.checked) }} />
+            Also import Draft and Archived products
+          </label>
+        )}
+        <p className="text-xs text-gray-500">
+          SKU, barcode and HSN codes that start with 0 must be formatted as Text in Excel, or Excel drops the zero. Items whose size and
           colour already exist are rejected: change those with Edit on the Products page.
         </p>
 
