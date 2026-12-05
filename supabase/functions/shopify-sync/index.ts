@@ -49,6 +49,7 @@ Deno.serve(async (req) => {
       case 'register-webhooks': return json(await registerWebhooks())
       case 'push-all': return json(await pushAll())
       case 'process': return json(await processQueue())
+      case 'pull-stock': return json(await pullStock())
       case 'import-history': return json(await importHistory(body.cursor ?? null))
       default: return json({ ok: false, error: 'Unknown action' })
     }
@@ -353,4 +354,45 @@ async function importHistory(cursor: string | null) {
     note: allHistory ? undefined
       : 'Only orders from the last 60 days are visible to the app. To get older ones, add the permission read_all_orders to the app in Shopify, release a new version, approve it on the store, and run this again.',
   }
+}
+
+
+// ---------- One-time: copy Shopify's stock into the app as opening stock (only items that are at 0 here) ----------
+async function pullStock() {
+  const st = await settings()
+  if (!st.location_id) throw new Error('No Shopify location chosen yet. Press "1. Check connection" first.')
+  const maps = await fetchAll<{ variant_id: string; inventory_item_id: string }>('shopify_variant_map', 'variant_id, inventory_item_id', 'variant_id')
+  if (maps.length === 0) throw new Error('No products are matched yet. Press "2. Match products by SKU" first.')
+
+  const level = new Map<string, number>() // inventory item id -> available at our location
+  let after: string | null = null
+  for (let page = 0; page < 500; page++) {
+    const d: { location: { inventoryLevels: { nodes: { item: { id: string }; quantities: { name: string; quantity: number }[] }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } } | null } = await gql(
+      `query($id: ID!, $after: String) { location(id: $id) { inventoryLevels(first: 100, after: $after) {
+         nodes { item { id } quantities(names: ["available"]) { name quantity } } pageInfo { hasNextPage endCursor } } } }`,
+      { id: st.location_id, after },
+    )
+    if (!d.location) throw new Error('Shopify does not know the chosen location. Press "1. Check connection" and set the right one.')
+    for (const n of d.location.inventoryLevels.nodes) level.set(n.item.id, n.quantities.find((q) => q.name === 'available')?.quantity ?? 0)
+    if (!d.location.inventoryLevels.pageInfo.hasNextPage) break
+    after = d.location.inventoryLevels.pageInfo.endCursor
+  }
+
+  const ours = new Map((await fetchAll<{ id: string; stock: number }>('variants', 'id, stock', 'id')).map((v) => [v.id, v.stock]))
+  const rows: { variant_id: string; qty: number }[] = []
+  let hasStock = 0, noLevel = 0, zero = 0
+  for (const m of maps) {
+    const q = level.get(m.inventory_item_id)
+    if (q === undefined) { noLevel++; continue }
+    if ((ours.get(m.variant_id) ?? 0) > 0) { hasStock++; continue }
+    if (q <= 0) { zero++; continue }
+    rows.push({ variant_id: m.variant_id, qty: q })
+  }
+  let updated = 0
+  for (let i = 0; i < rows.length; i += 200) {
+    const { data, error } = await db.rpc('shopify_set_opening_stock', { p_rows: rows.slice(i, i + 200) })
+    if (error) throw new Error(`${error.message}. Has migration 0011 been run?`)
+    updated += Number(data ?? 0)
+  }
+  return { ok: true, updated, already_had_stock: hasStock, zero_on_shopify: zero, not_stocked_at_location: noLevel, matched: maps.length }
 }

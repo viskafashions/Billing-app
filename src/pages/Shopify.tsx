@@ -138,6 +138,11 @@ export default function Shopify() {
               <Btn n="1. Check connection" a="check" busy={busy} run={run} />
               <Btn n="2. Match products by SKU" a="match" busy={busy} run={run} />
               <Btn n="3. Register order webhooks" a="register-webhooks" busy={busy} run={run} />
+              <button
+                onClick={() => { if (window.confirm('Copy Shopify stock into this app?\n\nOnly products whose stock here is 0 are filled, from the numbers Shopify has right now. Products that already have stock here are not changed. Do this BEFORE you switch stock sync on.')) run('pull-stock') }}
+                disabled={!!busy || mapped === 0} className="rounded border px-3 py-2 disabled:opacity-40">
+                {busy === 'pull-stock' ? 'Working...' : '3b. Copy stock FROM Shopify (one time)'}
+              </button>
               <button onClick={toggle} className={'rounded px-3 py-2 ' + (st.enabled ? 'border border-red-300 text-red-700' : 'bg-gray-900 text-white')}>
                 {st.enabled ? 'Switch stock sync OFF' : 'Switch stock sync ON'}
               </button>
@@ -254,6 +259,8 @@ function ResultBox({ action, reply }: { action: string; reply: Reply }) {
     lines.push(reply.locationId ? `Shopify location chosen: ${String(reply.locationId)}` : `No location chosen. ${String(reply.note ?? '')}`)
   } else if (action === 'match') {
     lines.push(`Matched ${String(reply.matched)} products. See the SKU match box below.`)
+  } else if (action === 'pull-stock') {
+    lines.push(`Copied stock for ${String(reply.updated)} products. Already had stock here (left alone): ${String(reply.already_had_stock)}. Zero on Shopify: ${String(reply.zero_on_shopify)}. Not stocked at the chosen location: ${String(reply.not_stocked_at_location)}.`)
   } else if (action === 'register-webhooks') {
     lines.push(`Order messages: ${JSON.stringify(reply.result)}`)
   } else {
