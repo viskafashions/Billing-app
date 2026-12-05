@@ -20,7 +20,7 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ ok: false, error: 'POST only' }, 405)
 
   // ----- who is calling? -----
-  const body = await req.json().catch(() => ({})) as { action?: string; cursor?: string | null }
+  const body = await req.json().catch(() => ({})) as { action?: string; cursor?: string | null; mode?: string }
   const action = body.action ?? ''
   const secret = Deno.env.get('SYNC_SECRET') ?? ''
   const given = req.headers.get('x-sync-secret') ?? ''
@@ -49,7 +49,7 @@ Deno.serve(async (req) => {
       case 'register-webhooks': return json(await registerWebhooks())
       case 'push-all': return json(await pushAll())
       case 'process': return json(await processQueue())
-      case 'pull-stock': return json(await pullStock())
+      case 'pull-stock': return json(await pullStock(body.mode === 'overwrite'))
       case 'import-history': return json(await importHistory(body.cursor ?? null))
       default: return json({ ok: false, error: 'Unknown action' })
     }
@@ -76,6 +76,10 @@ async function check() {
   const active = d.locations.nodes.filter((l) => l.isActive)
   const st = await settings()
   let locationId = st.location_id
+  if (locationId && !active.some((l) => l.id === locationId)) {
+    locationId = null // the chosen location was deleted or switched off in Shopify
+    await db.from('shopify_settings').update({ location_id: null }).eq('id', 1)
+  }
   if (!locationId && active.length === 1) {
     locationId = active[0].id
     await db.from('shopify_settings').update({ location_id: locationId, last_error: null }).eq('id', 1)
@@ -358,11 +362,12 @@ async function importHistory(cursor: string | null) {
 
 
 // ---------- One-time: copy Shopify's stock into the app as opening stock (only items that are at 0 here) ----------
-async function pullStock() {
+async function pullStock(overwrite: boolean) {
   const st = await settings()
   if (!st.location_id) throw new Error('No Shopify location chosen yet. Press "1. Check connection" first.')
   const maps = await fetchAll<{ variant_id: string; inventory_item_id: string }>('shopify_variant_map', 'variant_id, inventory_item_id', 'variant_id')
   if (maps.length === 0) throw new Error('No products are matched yet. Press "2. Match products by SKU" first.')
+  if (overwrite && st.enabled) throw new Error('Switch automatic stock sync OFF first. Otherwise the app and Shopify would keep overwriting each other.')
 
   const level = new Map<string, number>() // inventory item id -> available at our location
   let after: string | null = null
@@ -378,21 +383,19 @@ async function pullStock() {
     after = d.location.inventoryLevels.pageInfo.endCursor
   }
 
-  const ours = new Map((await fetchAll<{ id: string; stock: number }>('variants', 'id, stock', 'id')).map((v) => [v.id, v.stock]))
-  const rows: { variant_id: string; qty: number }[] = []
-  let hasStock = 0, noLevel = 0, zero = 0
+  const rows: { variant_id: string; available: number }[] = []
+  let noLevel = 0
   for (const m of maps) {
     const q = level.get(m.inventory_item_id)
     if (q === undefined) { noLevel++; continue }
-    if ((ours.get(m.variant_id) ?? 0) > 0) { hasStock++; continue }
-    if (q <= 0) { zero++; continue }
-    rows.push({ variant_id: m.variant_id, qty: q })
+    rows.push({ variant_id: m.variant_id, available: q })
   }
-  let updated = 0
+  let filled = 0, changed = 0
   for (let i = 0; i < rows.length; i += 200) {
-    const { data, error } = await db.rpc('shopify_set_opening_stock', { p_rows: rows.slice(i, i + 200) })
-    if (error) throw new Error(`${error.message}. Has migration 0011 been run?`)
-    updated += Number(data ?? 0)
+    const { data, error } = await db.rpc('shopify_sync_stock_from', { p_rows: rows.slice(i, i + 200), p_overwrite: overwrite })
+    if (error) throw new Error(`${error.message}. Has migration 0013 been run?`)
+    const r = data as { filled: number; changed: number }
+    filled += r.filled; changed += r.changed
   }
-  return { ok: true, updated, already_had_stock: hasStock, zero_on_shopify: zero, not_stocked_at_location: noLevel, matched: maps.length }
+  return { ok: true, mode: overwrite ? 'overwrite' : 'fill', filled, changed, checked: rows.length, not_stocked_at_location: noLevel, matched: maps.length }
 }
