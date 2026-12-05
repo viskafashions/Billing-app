@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Modal from './Modal'
 import { Field, inputCls } from './Field'
@@ -7,7 +7,7 @@ import { formatINR } from '../lib/money'
 import { returnValue } from '../lib/returns'
 
 type SaleRow = { id: string; invoice_no: string; status: string; customer_id: string | null; customer_name: string | null; customer_phone: string | null }
-type SItem = { id: string; product_name: string; size: string; colour: string; qty: number; line_total_paise: number }
+type SItem = { id: string; product_name: string; size: string; colour: string; qty: number; line_total_paise: number; sku: string; barcode: string }
 type Prior = Record<string, { qty: number; value: number }>
 type Result = { credit_note_id: string; cn_no: string; total_paise: number }
 
@@ -25,6 +25,9 @@ export default function ReturnModal({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<Result | null>(null)
+  const [scan, setScan] = useState('')
+  const [scanMsg, setScanMsg] = useState('')
+  const scanRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     ;(async () => {
@@ -35,7 +38,7 @@ export default function ReturnModal({
         .single()
       const i = await supabase
         .from('sale_items')
-        .select('id, product_name, size, colour, qty, line_total_paise')
+        .select('id, product_name, size, colour, qty, line_total_paise, sku, barcode')
         .eq('sale_id', saleId)
         .order('line_no')
       if (s.error || i.error) return setError((s.error ?? i.error)!.message)
@@ -65,6 +68,20 @@ export default function ReturnModal({
     [items, prior, qtys]
   )
   const total = lines.reduce((s, l) => s + l.value, 0)
+
+  // A barcode reader types the code and presses Enter. Each scan adds ONE piece of that item to the return.
+  const onScan = (raw: string) => {
+    const t = raw.trim().toLowerCase()
+    setScan('')
+    if (!t) return
+    const hit = lines.find((l) => l.it.barcode.toLowerCase() === t || l.it.sku.toLowerCase() === t)
+    if (!hit) return setScanMsg(`"${raw.trim()}" is not on this bill.`)
+    if (hit.left <= 0) return setScanMsg(`${hit.it.product_name}: everything on this bill was already returned.`)
+    if (hit.q >= hit.left) return setScanMsg(`${hit.it.product_name}: only ${hit.left} can be returned.`)
+    setQtys((cur) => ({ ...cur, [hit.it.id]: String(hit.q + 1) }))
+    setScanMsg(`${hit.it.product_name} ${[hit.it.size, hit.it.colour].filter(Boolean).join(' / ')}: returning ${hit.q + 1} of ${hit.left}.`)
+  }
+  useEffect(() => { if (sale) scanRef.current?.focus() }, [sale])
 
   const submit = async () => {
     setError('')
@@ -118,6 +135,17 @@ export default function ReturnModal({
       {!sale && !error && <p className="text-gray-500">Loading...</p>}
       {sale && (
         <div className="space-y-4">
+          <div className="space-y-1">
+            <input
+              ref={scanRef}
+              value={scan}
+              onChange={(e) => setScan(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onScan(scan) } }}
+              placeholder="Scan each returned item's barcode here (one scan = one piece)"
+              className={inputCls}
+            />
+            {scanMsg && <p className="text-sm text-gray-700">{scanMsg}</p>}
+          </div>
           <div className="overflow-x-auto rounded border">
             <table className="w-full text-left text-sm">
               <thead className="bg-gray-50 text-gray-600">

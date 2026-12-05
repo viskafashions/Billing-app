@@ -9,6 +9,7 @@ import { formatINR } from '../lib/money'
 import { splitTax, taxSummary, type TaxLine } from '../lib/gst'
 import { STATE_NAME } from '../lib/states'
 import { upiLink, whatsappLink } from '../lib/share'
+import BarcodeSvg from './BarcodeSvg'
 
 type Seller = { name?: string; address?: string; phone?: string; gstin?: string; state_code?: string }
 type Sale = {
@@ -141,6 +142,7 @@ function A4Doc({ d }: { d: Doc }) {
         </div>
         <div style={{ textAlign: 'right' }}>
           <div>Invoice no: <b>{sale.invoice_no}</b></div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}><BarcodeSvg value={sale.invoice_no} height={22} /></div>
           <div>Date: {when(sale.sale_date)}</div>
           {(sale.customer_name || sale.customer_phone) && (
             <div>Customer: {sale.customer_name} {sale.customer_phone}</div>
