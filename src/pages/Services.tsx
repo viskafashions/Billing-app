@@ -5,7 +5,7 @@ import { useSettings } from '../lib/settings'
 import { inputCls } from '../components/Field'
 
 type Row = {
-  id: string; selling_price_paise: number; active: boolean
+  id: string; sku: string; selling_price_paise: number; active: boolean
   products: { name: string; hsn_code: string | null; gst_rate: number | null }
 }
 type Form = { id: string | null; name: string; price: string; cost: string; gst: string; sac: string; active: boolean }
@@ -31,7 +31,7 @@ export default function Services() {
   const load = useCallback(async () => {
     const v = await supabase
       .from('variants')
-      .select('id, selling_price_paise, active, products(name, hsn_code, gst_rate)')
+      .select('id, sku, selling_price_paise, active, products(name, hsn_code, gst_rate)')
       .eq('is_service', true)
       .order('created_at')
     if (v.error) return setError(`${v.error.message}. Has migration 0014 been run in Supabase?`)
@@ -43,6 +43,8 @@ export default function Services() {
     setCosts(m)
   }, [])
   useEffect(() => { load() }, [load])
+
+  const isOther = rows.some((r) => r.id === form.id && (r.sku === 'SRV-OTHER' || r.sku === 'ITEM-OTHER'))
 
   const edit = (r: Row) =>
     setForm({
@@ -85,10 +87,10 @@ export default function Services() {
         )}
         <div className="grid gap-3 md:grid-cols-3">
           <label className="text-sm md:col-span-3">Name
-            <input className={inputCls} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Blouse stitching" />
+            <input className={inputCls} disabled={isOther} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Blouse stitching" />
           </label>
           <label className="text-sm">Price (₹) *
-            <input className={inputCls} inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} placeholder="e.g. 800" />
+            <input className={inputCls} disabled={isOther} inputMode="decimal" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} placeholder="e.g. 800" />
           </label>
           <label className="text-sm">Our own cost (₹), optional
             <input className={inputCls} inputMode="decimal" value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} placeholder="e.g. tailor's charge" />
@@ -131,8 +133,8 @@ export default function Services() {
           <tbody>
             {rows.map((r) => (
               <tr key={r.id} className="border-t">
-                <td className="p-2 font-medium">{r.products.name}</td>
-                <td className="p-2 text-right">{formatINR(r.selling_price_paise)}</td>
+                <td className="p-2 font-medium">{r.products.name}{(r.sku === 'SRV-OTHER' || r.sku === 'ITEM-OTHER') && <span className="ml-2 text-xs font-normal text-gray-500">({r.sku === 'ITEM-OTHER' ? 'for small things without a SKU, like fabric' : 'for jobs not in your list'}: you type the name and price when billing)</span>}</td>
+                <td className="p-2 text-right">{r.sku === 'SRV-OTHER' || r.sku === 'ITEM-OTHER' ? 'typed on each bill' : formatINR(r.selling_price_paise)}</td>
                 <td className="p-2 text-right">{costs[r.id] ? formatINR(costs[r.id]) : '-'}</td>
                 <td className="p-2">{r.products.gst_rate ?? '-'}%</td>
                 <td className="p-2">{r.products.hsn_code ?? '-'}</td>

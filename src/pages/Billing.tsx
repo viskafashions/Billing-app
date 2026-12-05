@@ -13,10 +13,11 @@ import type { Variant } from '../lib/types'
 import { inputCls } from '../components/Field'
 import UpiQr from '../components/UpiQr'
 import InvoicePrint from '../components/InvoicePrint'
+import ServicePicker, { ITEM_OTHER_SKU, isCustomSku } from '../components/ServicePicker'
 
 // rate: null means "use the suggested rate"; a number means the cashier chose it
 // price: '' means "use the list price"; text means the price typed on the bill (rupees)
-type Line = { v: Variant; qty: number; dVal: string; dUnit: Unit; rate: number | null; price: string }
+type Line = { key: string; v: Variant; qty: number; dVal: string; dUnit: Unit; rate: number | null; price: string; desc: string }
 type Done = { invoice_no: string; total_paise: number; sale_id: string }
 type OrderInfo = {
   id: string; order_no: string; payment_type: 'cod' | 'prepaid'; state_code: string; channel: string
@@ -70,6 +71,8 @@ export default function Billing() {
   // The price actually charged for one piece. Services: anyone may change it. Products: only the owner.
   const unitPaise = (l: Line) => (l.price.trim() !== '' ? toPaise(l.price) : l.v.selling_price_paise)
   const canEditPrice = (l: Line) => !!l.v.is_service || isOwner
+  // the "Other" service needs a description and a typed price
+  const otherBad = (l: Line) => isCustomSku(l.v.sku) && (!l.desc.trim() || l.price.trim() === '')
 
   const scheme = settings?.gst_scheme ?? 'regular'
   const shopState = settings?.state_code ?? ''
@@ -127,7 +130,7 @@ export default function Billing() {
     const ls: Line[] = []
     order.items.forEach((oi) => {
       const v = catalog.find((x) => x.id === oi.variant_id)
-      if (v) ls.push({ v, qty: oi.qty, dVal: '', dUnit: 'rs', rate: null, price: '' })
+      if (v) ls.push({ key: v.id, v, qty: oi.qty, dVal: '', dUnit: 'rs', rate: null, price: '', desc: '' })
     })
     setLines(ls)
     setPhone(order.customer_phone)
@@ -147,22 +150,24 @@ export default function Billing() {
     })
   }, [phone])
 
-  const services = useMemo(() => catalog.filter((v) => v.is_service), [catalog])
+  const services = useMemo(() => catalog.filter((v) => v.is_service && v.sku !== ITEM_OTHER_SKU), [catalog])
+  const otherItem = useMemo(() => catalog.find((v) => v.sku === ITEM_OTHER_SKU), [catalog])
 
   const results = useMemo(() => {
     const t = q.trim().toLowerCase()
     if (!t) return []
     return catalog
+      .filter((v) => !v.is_service)
       .filter((v) =>
         [v.products.name, v.products.brand, v.size, v.colour, v.sku, v.barcode].some((x) => (x ?? '').toLowerCase().includes(t))
       )
       .slice(0, 8)
   }, [catalog, q])
 
-  const addVariant = (v: Variant) => {
+  const addVariant = (v: Variant, desc = '') => {
     setMsg('')
-    const existing = lines.find((l) => l.v.id === v.id)
-    if (existing) {
+    const existing = isCustomSku(v.sku) ? undefined : lines.find((l) => l.v.id === v.id)
+    if (existing && !isCustomSku(v.sku)) {
       if (existing.qty + 1 > avail(v)) {
         setMsg(`Only ${avail(v)} in stock for ${v.products.name} ${v.size} ${v.colour}`)
       } else {
@@ -171,7 +176,7 @@ export default function Billing() {
     } else if (avail(v) < 1) {
       setMsg(`${v.products.name} ${v.size} ${v.colour} is out of stock`)
     } else {
-      setLines([...lines, { v, qty: 1, dVal: '', dUnit: 'rs', rate: null, price: '' }])
+      setLines([...lines, { key: isCustomSku(v.sku) ? Math.random().toString(36).slice(2) : v.id, v, qty: 1, dVal: '', dUnit: 'rs', rate: null, price: '', desc }])
     }
     setQ('')
     scanRef.current?.focus()
@@ -183,16 +188,16 @@ export default function Billing() {
     const exact = catalog.find((v) => v.barcode.toLowerCase() === t || v.sku.toLowerCase() === t)
     if (exact) return addVariant(exact)
     if (results.length === 1) return addVariant(results[0])
-    setMsg(results.length ? 'Pick an item from the list.' : 'No item found.')
+    setMsg(results.length ? 'Pick an item from the list.' : otherItem ? 'No item found. Choose "Other item" in the list to bill it without a SKU.' : 'No item found.')
   }
 
   const updateLine = (id: string, patch: Partial<Line>) =>
-    setLines(lines.map((l) => (l.v.id === id ? { ...l, ...patch } : l)))
+    setLines(lines.map((l) => (l.key === id ? { ...l, ...patch } : l)))
 
   const setQty = (l: Line, n: number) => {
     const qty = Math.max(1, Math.min(Math.floor(n) || 1, avail(l.v)))
     if (n > avail(l.v)) setMsg(`Only ${avail(l.v)} in stock`)
-    updateLine(l.v.id, { qty })
+    updateLine(l.key, { qty })
   }
 
   // Everything on screen is computed here, with the same formulas the database uses
@@ -257,6 +262,7 @@ export default function Billing() {
     setError('')
     if (lines.length === 0) return
     if (lines.some((l) => unitPaise(l) <= 0)) return setError('Every item must have a price above zero.')
+    if (lines.some(otherBad)) return setError('For "Other" lines, type what it is and its price.')
     if (remaining !== 0) return setError('Payments must add up exactly to the bill total.')
     if (!order && toPaise(pay.credit) > 0 && phone.replace(/\D/g, '').length < 10) {
       return setError('Enter the customer phone number for credit sales.')
@@ -269,6 +275,7 @@ export default function Billing() {
       p_items: lines.map((l, i) => ({
         variant_id: l.v.id, qty: l.qty, discount_paise: calc.rows[i].d, gst_rate: calc.rows[i].rate,
         ...(l.price.trim() !== '' && unitPaise(l) !== l.v.selling_price_paise ? { unit_price_paise: unitPaise(l) } : {}),
+        ...(isCustomSku(l.v.sku) ? { description: l.desc.trim() } : {}),
       })),
       p_payments: payments,
       p_bill_discount_paise: calc.billDisc,
@@ -293,7 +300,7 @@ export default function Billing() {
     loadCatalog()
   }
 
-  const canSave = lines.length > 0 && lines.every((l) => unitPaise(l) > 0) && remaining === 0 && calc.total > 0 && !busy && !!settings
+  const canSave = lines.length > 0 && lines.every((l) => unitPaise(l) > 0) && !lines.some(otherBad) && remaining === 0 && calc.total > 0 && !busy && !!settings
   const zone = rule ? unclearZone(rule) : null
 
   return (
@@ -335,7 +342,7 @@ export default function Billing() {
               className="w-full rounded border-2 border-gray-400 px-3 py-3 text-lg"
               autoComplete="off"
             />
-            {results.length > 0 && (
+            {(results.length > 0 || (q.trim() !== '' && !!otherItem)) && (
               <div className="absolute z-10 mt-1 w-full overflow-hidden rounded border bg-white shadow">
                 {results.map((v) => (
                   <button
@@ -353,20 +360,20 @@ export default function Billing() {
                     </span>
                   </button>
                 ))}
+                {otherItem && q.trim() !== '' && (
+                  <button
+                    onClick={() => addVariant(otherItem, q.trim())}
+                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left italic hover:bg-gray-50"
+                  >
+                    <span>Other item: "{q.trim()}" (no SKU)</span>
+                    <span className="whitespace-nowrap text-sm text-gray-600">price typed on the bill</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
           {msg && <p className="text-sm text-amber-700">{msg}</p>}
-          {services.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm text-gray-600">Services:</span>
-              {services.map((v) => (
-                <button key={v.id} onClick={() => addVariant(v)} className="rounded border bg-white px-3 py-1 text-sm hover:bg-gray-50">
-                  {v.products.name} <span className="text-gray-500">{formatINR(v.selling_price_paise)}</span>
-                </button>
-              ))}
-            </div>
-          )}
+          {services.length > 0 && <ServicePicker services={services} onPick={(v, d) => addVariant(v, d)} />}
 
           <div className="overflow-x-auto rounded border bg-white">
             <table className="w-full text-left text-sm">
@@ -395,12 +402,22 @@ export default function Billing() {
                     }
                   }
                   return (
-                    <Fragment key={l.v.id}>
+                    <Fragment key={l.key}>
                       <tr className="border-t">
                         <td className="p-2">
-                          <div className="font-medium">{l.v.products.name}</div>
+                          {isCustomSku(l.v.sku) ? (
+                            <input
+                              value={l.desc}
+                              maxLength={80}
+                              placeholder={l.v.sku === ITEM_OTHER_SKU ? 'What is it? e.g. cotton fabric 2 m' : 'What is this service?'}
+                              onChange={(e) => updateLine(l.key, { desc: e.target.value })}
+                              className="w-full min-w-40 rounded border px-2 py-1 font-medium"
+                            />
+                          ) : (
+                            <div className="font-medium">{l.v.products.name}</div>
+                          )}
                           <div className="text-xs text-gray-500">
-                            {l.v.is_service ? 'Service' : `${[l.v.size, l.v.colour].filter(Boolean).join(' / ')} · ${avail(l.v)} in stock`}
+                            {l.v.sku === ITEM_OTHER_SKU ? 'Item without SKU (no stock)' : l.v.is_service ? 'Service' : `${[l.v.size, l.v.colour].filter(Boolean).join(' / ')} · ${avail(l.v)} in stock`}
                           </div>
                         </td>
                         <td className="p-2 text-right whitespace-nowrap">
@@ -409,9 +426,9 @@ export default function Billing() {
                               <input
                                 value={l.price}
                                 inputMode="decimal"
-                                placeholder={toRupees(l.v.selling_price_paise)}
+                                placeholder={isCustomSku(l.v.sku) ? 'type price' : toRupees(l.v.selling_price_paise)}
                                 onFocus={(e) => e.target.select()}
-                                onChange={(e) => updateLine(l.v.id, { price: e.target.value })}
+                                onChange={(e) => updateLine(l.key, { price: e.target.value })}
                                 className="w-24 rounded border px-2 py-1 text-right"
                               />
                               {l.price.trim() !== '' && unitPaise(l) !== l.v.selling_price_paise && (
@@ -439,12 +456,12 @@ export default function Billing() {
                               value={l.dVal}
                               inputMode="decimal"
                               placeholder="0"
-                              onChange={(e) => updateLine(l.v.id, { dVal: e.target.value })}
+                              onChange={(e) => updateLine(l.key, { dVal: e.target.value })}
                               className="w-20 rounded border px-2 py-1"
                             />
                             <select
                               value={l.dUnit}
-                              onChange={(e) => updateLine(l.v.id, { dUnit: e.target.value as Unit })}
+                              onChange={(e) => updateLine(l.key, { dUnit: e.target.value as Unit })}
                               className="rounded border px-1 py-1"
                             >
                               <option value="rs">₹</option>
@@ -456,13 +473,13 @@ export default function Billing() {
                           <select
                             disabled={scheme !== 'regular'}
                             value={r.rate}
-                            onChange={(e) => updateLine(l.v.id, { rate: Number(e.target.value) })}
+                            onChange={(e) => updateLine(l.key, { rate: Number(e.target.value) })}
                             className="rounded border px-1 py-1"
                           >
                             {options.map((x) => <option key={x} value={x}>{x}%</option>)}
                           </select>
                           {l.rate !== null && l.rate !== r.sug.rate && (
-                            <button onClick={() => updateLine(l.v.id, { rate: null })} className="ml-1 text-xs underline">
+                            <button onClick={() => updateLine(l.key, { rate: null })} className="ml-1 text-xs underline">
                               use {r.sug.rate}%
                             </button>
                           )}
@@ -476,7 +493,7 @@ export default function Billing() {
                           )}
                         </td>
                         <td className="p-2">
-                          <button onClick={() => setLines(lines.filter((x) => x.v.id !== l.v.id))} className="rounded border px-2 py-1">✕</button>
+                          <button onClick={() => setLines(lines.filter((x) => x.key !== l.key))} className="rounded border px-2 py-1">✕</button>
                         </td>
                       </tr>
                       {warn && (
