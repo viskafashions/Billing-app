@@ -54,7 +54,8 @@ export function convertShopifyExport(input: string[][], opts: { includeInactive?
     }
     const p = products.get(handle)!
 
-    const sku = cell(r, iSku), price = cell(r, iPrice)
+    // Shopify's CSV writes number-only SKUs with a leading apostrophe (so Excel keeps them as text). The apostrophe is not part of the SKU.
+    const sku = cell(r, iSku).replace(/^'+/, '').trim(), price = cell(r, iPrice)
     const firstOpt = cell(r, optVal[0])
     if (!sku && !price && !firstOpt) { stats.imageRows++; continue } // a picture-only row
     if (!opts.includeInactive && p.status && p.status !== 'active') { stats.inactiveSkipped++; continue }

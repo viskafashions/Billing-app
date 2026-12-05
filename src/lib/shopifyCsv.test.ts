@@ -40,6 +40,10 @@ describe('shopify export', () => {
     expect(c.sources).toEqual([2, 3, 5])
     expect(relabel('Row 4: SKU is empty; same as row 2', c.sources)).toBe('Row 5: SKU is empty; same as row 2')
   })
+  it('removes the apostrophe Shopify puts before number-only SKUs', () => {
+    const d = [H, row({ Handle: 'a', Title: 'A', 'Option1 Name': 'Title', 'Option1 Value': 'Default Title', 'Variant SKU': "'909250000505", 'Variant Price': '100', Status: 'active' })]
+    expect(convertShopifyExport(d).table[1][6]).toBe('909250000505')
+  })
   it('warns when there is no stock column', () => {
     expect(convertShopifyExport(data).notes.some((n) => n.includes('stock 0'))).toBe(true)
   })
