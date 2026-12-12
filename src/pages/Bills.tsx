@@ -21,13 +21,20 @@ const COLS = 'id, invoice_no, sale_date, channel, customer_name, customer_phone,
 // keep only characters that are safe inside a search filter
 const clean = (t: string) => t.replace(/[%_,()*\\]/g, ' ').trim()
 
+// Remember the last choice on this computer (safe if the browser blocks storage)
+const mem = (k: string, ok: RegExp, fallback: string) => { try { const v = localStorage.getItem(k); return v && ok.test(v) ? v : fallback } catch { return fallback } }
+const remember = (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* ignore */ } }
+
 const todayIST = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 
 export default function Bills() {
   const { role } = useAuth()
-  const [date, setDate] = useState(todayIST())
-  const [view, setView] = useState<'day' | 'month'>('day')
-  const [month, setMonth] = useState(todayIST().slice(0, 7)) // YYYY-MM
+  const [date, setDate] = useState(() => mem('billsDate', /^\d{4}-\d{2}-\d{2}$/, todayIST()))
+  const [view, setView] = useState<'day' | 'month'>(() => (mem('billsView', /^(day|month)$/, 'day') as 'day' | 'month'))
+  const [month, setMonth] = useState(() => mem('billsMonth', /^\d{4}-\d{2}$/, todayIST().slice(0, 7))) // YYYY-MM
+  useEffect(() => { remember('billsDate', date) }, [date])
+  useEffect(() => { remember('billsView', view) }, [view])
+  useEffect(() => { remember('billsMonth', month) }, [month])
   const [sales, setSales] = useState<Sale[]>([])
   const [error, setError] = useState('')
   const [open, setOpen] = useState<string | null>(null)
@@ -198,7 +205,7 @@ export default function Bills() {
         <table className="w-full text-left text-sm">
           <thead className="bg-gray-50 text-gray-600">
             <tr>
-              <th className="p-2">Invoice</th><th className="p-2">{view === 'month' || searching ? 'Date' : 'Time'}</th><th className="p-2">Customer</th>
+              <th className="p-2">Invoice</th><th className="p-2">Date</th><th className="p-2">Customer</th>
               <th className="p-2">Channel</th><th className="p-2 text-right">Total</th><th className="p-2">Status</th>
             </tr>
           </thead>
@@ -208,9 +215,7 @@ export default function Bills() {
                 <tr key={s.id} onClick={() => toggle(s.id)} className="cursor-pointer border-t hover:bg-gray-50">
                   <td className="p-2 font-medium whitespace-nowrap">{s.invoice_no}</td>
                   <td className="p-2 whitespace-nowrap">
-                    {view === 'month' || searching
-                      ? new Date(s.sale_date).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })
-                      : new Date(s.sale_date).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}
+                    {new Date(s.sale_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}
                   </td>
                   <td className="p-2">{s.customer_name || s.customer_phone || '-'}</td>
                   <td className="p-2 capitalize">{s.channel}</td>

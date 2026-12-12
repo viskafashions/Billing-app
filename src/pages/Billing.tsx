@@ -44,7 +44,15 @@ export default function Billing() {
   const [phone, setPhone] = useState('')
   const [custName, setCustName] = useState('')
   const [channel, setChannel] = useState('shop')
-  const [billDate, setBillDate] = useState('') // '' = today (owner can pick an earlier day of this financial year)
+  // The last bill date the owner picked is remembered on this computer. It is only used while it is still inside this financial year and not in the future.
+  const [billDate, setBillDate] = useState(() => {
+    try {
+      const v = localStorage.getItem('billingDate') ?? ''
+      const t = todayIST()
+      return /^\d{4}-\d{2}-\d{2}$/.test(v) && v <= t && v >= fyRange(t).from ? v : ''
+    } catch { return '' }
+  })
+  useEffect(() => { try { localStorage.setItem('billingDate', billDate) } catch { /* ignore */ } }, [billDate])
   const [pos, setPos] = useState('') // place of supply (state code); empty = shop's own state
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -255,7 +263,7 @@ export default function Billing() {
 
   const resetBill = () => {
     setLines([]); setQ(''); setBdVal(''); setBdUnit('rs'); setPay(emptyPay)
-    setPhone(''); setCustName(''); setBillDate(''); setChannel('shop'); setPos(''); setNote(''); setMsg(''); setError(''); setShowQr(false); setShip('')
+    setPhone(''); setCustName(''); setChannel('shop'); setPos(''); setNote(''); setMsg(''); setError(''); setShowQr(false); setShip('')
     if (cnId || orderId) setParams({}, { replace: true })
     scanRef.current?.focus()
   }
@@ -356,7 +364,10 @@ export default function Billing() {
           </label>
         )}
         {isOwner && !order && billDate && billDate !== todayIST() && (
-          <span className="text-xs text-amber-700">This bill will be dated {billDate}. Its invoice number is still the next one in the series.</span>
+          <span className="flex items-center gap-2 rounded bg-amber-100 px-2 py-1 text-xs text-amber-900">
+            Bills are being dated {billDate} (your last choice). The invoice number is still the next one in the series.
+            <button onClick={() => setBillDate('')} className="rounded border border-amber-400 bg-white px-2 py-0.5">Use today</button>
+          </span>
         )}
       </div>
 
