@@ -333,6 +333,33 @@ export default function Billing() {
       )}
       {loadErr && <p className="text-sm text-red-600">Could not load items: {loadErr}</p>}
 
+      <div className="flex flex-wrap items-end gap-3 rounded border bg-white px-3 py-2">
+        {isOwner && !order && (
+          <label className="block text-xs text-gray-600">
+            Bill date
+            <input
+              type="date"
+              value={billDate || todayIST()}
+              min={fyRange(todayIST()).from}
+              max={todayIST()}
+              onChange={(e) => setBillDate(e.target.value)}
+              className={`${inputCls} mt-0.5 !w-auto text-black`}
+            />
+          </label>
+        )}
+        {scheme === 'regular' && (
+          <label className="block text-xs text-gray-600">
+            Place of supply (customer's state)
+            <select value={posCode} onChange={(e) => setPos(e.target.value)} className={`${inputCls} mt-0.5 !w-auto text-black`}>
+              {STATES.map(([c, n]) => <option key={c} value={c}>{c} - {n}</option>)}
+            </select>
+          </label>
+        )}
+        {isOwner && !order && billDate && billDate !== todayIST() && (
+          <span className="text-xs text-amber-700">This bill will be dated {billDate}. Its invoice number is still the next one in the series.</span>
+        )}
+      </div>
+
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-3 lg:col-span-2">
           <div className="relative">
@@ -679,30 +706,6 @@ export default function Billing() {
             <select value={channel} onChange={(e) => setChannel(e.target.value)} className={inputCls}>
               {CHANNELS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select>
-            {isOwner && !order && (
-              <label className="block text-xs text-gray-600">
-                Bill date (owner only; this financial year)
-                <input
-                  type="date"
-                  value={billDate || todayIST()}
-                  min={fyRange(todayIST()).from}
-                  max={todayIST()}
-                  onChange={(e) => setBillDate(e.target.value)}
-                  className={`${inputCls} mt-0.5 text-black`}
-                />
-                {billDate && billDate !== todayIST() && (
-                  <span className="mt-0.5 block text-amber-700">This bill will be dated {billDate}. Its invoice number is still the next one in the series.</span>
-                )}
-              </label>
-            )}
-            {scheme === 'regular' && (
-              <label className="block text-xs text-gray-600">
-                Place of supply (customer's state)
-                <select value={posCode} onChange={(e) => setPos(e.target.value)} className={`${inputCls} mt-0.5 text-black`}>
-                  {STATES.map(([c, n]) => <option key={c} value={c}>{c} - {n}</option>)}
-                </select>
-              </label>
-            )}
             <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional)" className={inputCls} />
           </div>
 
