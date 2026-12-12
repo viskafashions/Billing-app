@@ -171,12 +171,6 @@ export default function Dashboard() {
           {shopifyIssues} Shopify {shopifyIssues === 1 ? 'message needs' : 'messages need'} your attention (for example an order that could not be imported). <span className="underline">Open Shopify</span>
         </Link>
       )}
-      {isOwner && (backupAge === null || backupAge > 7) && (
-        <Link to="/reports?tab=backup" className="block rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          {backupAge === null ? 'You have not taken a backup from this computer yet.' : `Your last backup from this computer was ${backupAge} days ago.`}{' '}
-          <span className="underline">Take a backup now</span>
-        </Link>
-      )}
 
       {error && <p className="rounded bg-red-50 p-3 text-sm text-red-700">Could not load the dashboard: {error}</p>}
       {!data && !error && <p className="text-sm text-gray-500">Loading...</p>}
@@ -246,6 +240,12 @@ export default function Dashboard() {
           )}
           {isOwner && owner && !('error' in owner) && <Trend days={owner.days} today={today} />}
         </>
+      )}
+      {isOwner && (
+        <p className="text-xs text-gray-500">
+          {backupAge === null ? 'No backup taken from this computer yet.' : `Last backup from this computer: ${backupAge} days ago.`}{' '}
+          <Link to="/reports?tab=backup" className="underline">Take a backup</Link>
+        </p>
       )}
     </div>
   )

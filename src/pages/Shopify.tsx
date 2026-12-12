@@ -27,6 +27,9 @@ const BADGE: Record<string, string> = {
 }
 
 export default function Shopify() {
+  const [tab, setTab] = useState<'setup' | 'messages'>('setup')
+  const [hiddenErr, setHiddenErr] = useState<string>(() => { try { return localStorage.getItem('shopifyHiddenError') ?? '' } catch { return '' } })
+  const hideErr = (t: string) => { setHiddenErr(t); try { localStorage.setItem('shopifyHiddenError', t) } catch { /* ignore */ } }
   const [st, setSt] = useState<Settings | null>(null)
   const [mapped, setMapped] = useState(0)
   const [queued, setQueued] = useState(0)
@@ -129,8 +132,15 @@ export default function Shopify() {
           <p className="text-xs text-gray-500">
             Last order received: {when(st.last_webhook_at)} · last stock sent: {when(st.last_sync_at)} · last SKU match: {when(st.last_match_at)}
           </p>
-          {st.last_error && <p className="rounded bg-red-50 p-3 text-sm text-red-700">Last problem: {st.last_error}</p>}
+          <div className="flex gap-2 border-b text-sm">
+            <button onClick={() => setTab('setup')} className={'px-3 py-2 ' + (tab === 'setup' ? 'border-b-2 border-gray-900 font-medium' : 'text-gray-600')}>Setup and stock</button>
+            <button onClick={() => setTab('messages')} className={'px-3 py-2 ' + (tab === 'messages' ? 'border-b-2 border-gray-900 font-medium' : 'text-gray-600')}>
+              Messages and problems
+              {needs + (st.last_error && st.last_error !== hiddenErr ? 1 : 0) > 0 && <span className="ml-2 rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-900">{needs + (st.last_error && st.last_error !== hiddenErr ? 1 : 0)}</span>}
+            </button>
+          </div>
 
+          {tab === 'setup' && (<>
           <section className="space-y-2 rounded border bg-white p-3">
             <h2 className="font-medium">Setup and tools</h2>
             <p className="text-xs text-gray-500">Do 1, 2 and 3 once (and 2 again whenever you add products). Then switch stock sync on and press 4.</p>
@@ -195,6 +205,19 @@ export default function Shopify() {
             </section>
           )}
 
+          </>)}
+
+          {tab === 'messages' && (<>
+          {st.last_error && st.last_error !== hiddenErr ? (
+            <div className="space-y-2 rounded bg-red-50 p-3 text-sm text-red-700">
+              <p><b>Last problem:</b> {st.last_error}</p>
+              <p className="text-xs text-red-800">This is the most recent error saved by the server. It may be old. It is cleared by itself the next time a check, a match or a stock send works.</p>
+              <button onClick={() => hideErr(st.last_error ?? '')} className="rounded border border-red-300 bg-white px-3 py-1 text-xs text-red-800">Hide this message</button>
+            </div>
+          ) : (
+            <p className="rounded bg-green-50 p-3 text-sm text-green-900">No problem saved.</p>
+          )}
+
           <section className="space-y-2">
             <h2 className="font-medium">Recent Shopify messages</h2>
             <div className="overflow-x-auto rounded border bg-white">
@@ -241,6 +264,7 @@ export default function Shopify() {
               </table>
             </div>
           </section>
+          </>)}
         </>
       )}
     </div>

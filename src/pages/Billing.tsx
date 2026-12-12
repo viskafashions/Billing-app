@@ -6,6 +6,7 @@ import { formatINR, toPaise, toRupees } from '../lib/money'
 import { CHANNELS, PAY_MODES, discountPaise, type Unit } from '../lib/billing'
 import { allocateBillDiscount, ruleFor, shippingRate, splitInclusive, splitTax, suggestGarmentRate, unclearZone } from '../lib/gst'
 import { STATES } from '../lib/states'
+import { fyRange } from '../lib/dates'
 import { upiLink } from '../lib/share'
 import { useSettings } from '../lib/settings'
 import { useAuth } from '../lib/auth'
@@ -43,6 +44,7 @@ export default function Billing() {
   const [phone, setPhone] = useState('')
   const [custName, setCustName] = useState('')
   const [channel, setChannel] = useState('shop')
+  const [billDate, setBillDate] = useState('') // '' = today (owner can pick an earlier day of this financial year)
   const [pos, setPos] = useState('') // place of supply (state code); empty = shop's own state
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -253,7 +255,7 @@ export default function Billing() {
 
   const resetBill = () => {
     setLines([]); setQ(''); setBdVal(''); setBdUnit('rs'); setPay(emptyPay)
-    setPhone(''); setCustName(''); setChannel('shop'); setPos(''); setNote(''); setMsg(''); setError(''); setShowQr(false); setShip('')
+    setPhone(''); setCustName(''); setBillDate(''); setChannel('shop'); setPos(''); setNote(''); setMsg(''); setError(''); setShowQr(false); setShip('')
     if (cnId || orderId) setParams({}, { replace: true })
     scanRef.current?.focus()
   }
@@ -275,7 +277,7 @@ export default function Billing() {
       p_items: lines.map((l, i) => ({
         variant_id: l.v.id, qty: l.qty, discount_paise: calc.rows[i].d, gst_rate: calc.rows[i].rate,
         ...(l.price.trim() !== '' && unitPaise(l) !== l.v.selling_price_paise ? { unit_price_paise: unitPaise(l) } : {}),
-        ...(isCustomSku(l.v.sku) ? { description: l.desc.trim() } : {}),
+        ...(isCustomSku(l.v.sku) || (l.desc.trim() !== '' && l.desc.trim() !== l.v.products.name) ? { description: l.desc.trim() } : {}),
       })),
       p_payments: payments,
       p_bill_discount_paise: calc.billDisc,
@@ -288,6 +290,7 @@ export default function Billing() {
       p_shipping_paise: calc.shipPaise,
       p_pay_rest_mode: order ? (order.payment_type === 'cod' ? 'credit' : restMode) : null,
       p_order_id: order ? order.id : null,
+      p_sale_date: isOwner && billDate && billDate !== todayIST() ? billDate : null,
     })
     setBusy(false)
     if (e) {
@@ -414,7 +417,19 @@ export default function Billing() {
                               className="w-full min-w-40 rounded border px-2 py-1 font-medium"
                             />
                           ) : (
-                            <div className="font-medium">{l.v.products.name}</div>
+                            l.desc !== '' ? (
+                              <input
+                                value={l.desc}
+                                maxLength={80}
+                                onChange={(e) => updateLine(l.key, { desc: e.target.value })}
+                                className="w-full min-w-40 rounded border px-2 py-1 font-medium"
+                              />
+                            ) : (
+                              <div className="font-medium">
+                                {l.v.products.name}
+                                <button onClick={() => updateLine(l.key, { desc: l.v.products.name })} className="ml-2 text-xs font-normal text-gray-500 underline">rename</button>
+                              </div>
+                            )
                           )}
                           <div className="text-xs text-gray-500">
                             {l.v.sku === ITEM_OTHER_SKU ? 'Item without SKU (no stock)' : l.v.is_service ? 'Service' : `${[l.v.size, l.v.colour].filter(Boolean).join(' / ')} · ${avail(l.v)} in stock`}
@@ -664,6 +679,22 @@ export default function Billing() {
             <select value={channel} onChange={(e) => setChannel(e.target.value)} className={inputCls}>
               {CHANNELS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select>
+            {isOwner && !order && (
+              <label className="block text-xs text-gray-600">
+                Bill date (owner only; this financial year)
+                <input
+                  type="date"
+                  value={billDate || todayIST()}
+                  min={fyRange(todayIST()).from}
+                  max={todayIST()}
+                  onChange={(e) => setBillDate(e.target.value)}
+                  className={`${inputCls} mt-0.5 text-black`}
+                />
+                {billDate && billDate !== todayIST() && (
+                  <span className="mt-0.5 block text-amber-700">This bill will be dated {billDate}. Its invoice number is still the next one in the series.</span>
+                )}
+              </label>
+            )}
             {scheme === 'regular' && (
               <label className="block text-xs text-gray-600">
                 Place of supply (customer's state)
