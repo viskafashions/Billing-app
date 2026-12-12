@@ -4,6 +4,7 @@ import { useAuth } from '../lib/auth'
 import { formatINR } from '../lib/money'
 import { inputCls } from '../components/Field'
 import InvoicePrint from '../components/InvoicePrint'
+import BulkInvoicePdf from '../components/BulkInvoicePdf'
 import ReturnModal from '../components/ReturnModal'
 import CreditNotePrint from '../components/CreditNotePrint'
 
@@ -41,6 +42,7 @@ export default function Bills() {
   const [items, setItems] = useState<Item[]>([])
   const [pays, setPays] = useState<Pay[]>([])
   const [printId, setPrintId] = useState<string | null>(null)
+  const [bulkOpen, setBulkOpen] = useState(false)
   const [returnId, setReturnId] = useState<string | null>(null)
   const [cnPrintId, setCnPrintId] = useState<string | null>(null)
   const [cns, setCns] = useState<Cn[]>([])
@@ -169,7 +171,10 @@ export default function Bills() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
-        <h1 className="text-2xl font-semibold">Bills</h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-2xl font-semibold">Bills</h1>
+          <button onClick={() => setBulkOpen(true)} className="rounded border px-3 py-1.5 text-sm">Export bills as PDF</button>
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex overflow-hidden rounded border text-sm">
             <button onClick={() => { setView('day'); clearSearch() }} className={'px-3 py-1.5 ' + (view === 'day' ? 'bg-gray-900 text-white' : 'bg-white')}>One day</button>
@@ -198,6 +203,7 @@ export default function Bills() {
       </p>
       {error && <p className="text-sm text-red-600">{error}</p>}
       {printId && <InvoicePrint saleId={printId} onClose={() => setPrintId(null)} />}
+      {bulkOpen && <BulkInvoicePdf onClose={() => setBulkOpen(false)} />}
       {returnId && <ReturnModal saleId={returnId} onClose={() => setReturnId(null)} onDone={() => { setOpen(null); refresh() }} onPrint={(id) => { setReturnId(null); setCnPrintId(id) }} />}
       {cnPrintId && <CreditNotePrint cnId={cnPrintId} onClose={() => setCnPrintId(null)} />}
 

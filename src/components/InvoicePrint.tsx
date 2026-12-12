@@ -11,8 +11,8 @@ import { STATE_NAME } from '../lib/states'
 import { upiLink, whatsappLink } from '../lib/share'
 import BarcodeSvg from './BarcodeSvg'
 
-type Seller = { name?: string; address?: string; phone?: string; gstin?: string; state_code?: string }
-type Sale = {
+export type Seller = { name?: string; address?: string; phone?: string; gstin?: string; state_code?: string }
+export type Sale = {
   id: string; invoice_no: string; sale_date: string; status: string
   customer_name: string | null; customer_phone: string | null
   place_of_supply: string | null; is_igst: boolean; gst_scheme: string; seller: Seller | null
@@ -20,13 +20,13 @@ type Sale = {
   taxable_total_paise: number; cgst_total_paise: number; sgst_total_paise: number; igst_total_paise: number
   shipping_paise: number; shipping_gst_rate: number; shipping_taxable_paise: number; shipping_gst_paise: number
 }
-type Item = {
+export type Item = {
   id: string; product_name: string; size: string; colour: string; hsn_code: string | null; qty: number
   unit_price_paise: number; line_discount_paise: number; bill_discount_share_paise: number; line_total_paise: number
   gst_rate: number; taxable_paise: number; gst_paise: number; cgst_paise: number; sgst_paise: number; igst_paise: number
 }
-type Pay = { mode: string; amount_paise: number }
-type Doc = { sale: Sale; items: Item[]; pays: Pay[]; footer: string; upiId: string }
+export type Pay = { mode: string; amount_paise: number }
+export type Doc = { sale: Sale; items: Item[]; pays: Pay[]; footer: string; upiId: string }
 type Mode = 'thermal' | 'a4'
 
 const rs = (p: number) => formatINR(p).replace('₹', 'Rs ') // thermal printers often lack the rupee glyph
@@ -122,26 +122,26 @@ function ThermalDoc({ d }: { d: Doc }) {
   )
 }
 
-function A4Doc({ d }: { d: Doc }) {
+export function A4Doc({ d }: { d: Doc }) {
   const { sale, items, pays } = d
   const regular = sale.gst_scheme === 'regular'
   const sum = taxSummary(withShipping(sale, items).map((l) => ({ ...l, hsn_code: '' })))
   // Viska colours: deep plum, magenta pink, soft blush
   const INK = '#3b0a3d', MUTED = '#7b6479', LINE = '#ecd9e4', SOFT = '#fcf0f6', PINK = '#d6186e'
   const exact = { WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' } as const
-  const th = { ...exact, background: INK, color: '#fff', padding: '6px 6px', fontWeight: 600, fontSize: '10.5px', textAlign: 'right' as const, whiteSpace: 'nowrap' as const }
-  const td = { padding: '6px 6px', borderBottom: `1px solid ${LINE}`, textAlign: 'right' as const, whiteSpace: 'nowrap' as const, verticalAlign: 'top' as const }
+  const th = { ...exact, background: INK, color: '#fff', padding: '10px 10px', fontWeight: 600, fontSize: '10.5px', textAlign: 'right' as const, whiteSpace: 'nowrap' as const }
+  const td = { padding: '10px 10px', borderBottom: `1px solid ${LINE}`, textAlign: 'right' as const, whiteSpace: 'nowrap' as const, verticalAlign: 'top' as const }
   const tdl = { ...td, textAlign: 'left' as const, whiteSpace: 'normal' as const }
   const disc = sale.item_discount_paise + sale.bill_discount_paise
   const pos = sale.place_of_supply ? `${STATE_NAME[sale.place_of_supply] ?? sale.place_of_supply} (${sale.place_of_supply})` : '-'
   const label = { fontSize: '9.5px', letterSpacing: '0.06em', textTransform: 'uppercase' as const, color: PINK, marginBottom: '2px' }
   const sRow = (a: string, b: string) => (
-    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}><span style={{ color: MUTED }}>{a}</span><span>{b}</span></div>
+    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 4px' }}><span style={{ color: MUTED }}>{a}</span><span>{b}</span></div>
   )
   return (
-    <div style={{ width: '190mm', boxSizing: 'border-box', fontFamily: '"Helvetica Neue", Arial, sans-serif', fontSize: '12px', lineHeight: 1.4, color: INK, background: '#fff' }}>
+    <div style={{ width: '180mm', boxSizing: 'border-box', fontFamily: '"Helvetica Neue", Arial, sans-serif', fontSize: '12px', lineHeight: 1.4, color: INK, background: '#fff' }}>
       {/* Top: shop on the left, document title on the right */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', paddingBottom: '10px', borderBottom: `3px solid ${PINK}` }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', paddingBottom: '16px', borderBottom: `3px solid ${PINK}` }}>
         <div>
           <div style={{ fontWeight: 700, fontSize: '22px', letterSpacing: '0.02em', color: INK }}>{sale.seller?.name}</div>
           <div style={{ color: MUTED, fontSize: '11px', marginTop: '2px' }}>
@@ -157,32 +157,32 @@ function A4Doc({ d }: { d: Doc }) {
       </div>
 
       {/* Date, place of supply and invoice number at the top */}
-      <div style={{ ...exact, display: 'flex', background: SOFT, marginTop: '10px', borderRadius: '4px' }}>
-        <div style={{ flex: 1, padding: '8px 10px' }}>
+      <div style={{ ...exact, display: 'flex', background: SOFT, marginTop: '18px', borderRadius: '6px' }}>
+        <div style={{ flex: 1, padding: '12px 16px' }}>
           <div style={label}>Date</div>
           <div style={{ fontWeight: 700, fontSize: '13px' }}>{when(sale.sale_date)}</div>
         </div>
-        <div style={{ flex: 1.6, padding: '8px 10px', borderLeft: `1px solid ${LINE}` }}>
+        <div style={{ flex: 1.6, padding: '12px 16px', borderLeft: `1px solid ${LINE}` }}>
           <div style={label}>Place of supply</div>
           <div style={{ fontWeight: 700, fontSize: '13px' }}>{pos}</div>
         </div>
-        <div style={{ flex: 1.3, padding: '8px 10px', borderLeft: `1px solid ${LINE}` }}>
+        <div style={{ flex: 1.3, padding: '12px 16px', borderLeft: `1px solid ${LINE}` }}>
           <div style={label}>Invoice no</div>
           <div style={{ fontWeight: 700, fontSize: '13px' }}>{sale.invoice_no}</div>
         </div>
-        <div style={{ padding: '6px 10px', borderLeft: `1px solid ${LINE}`, display: 'flex', alignItems: 'center' }}>
+        <div style={{ padding: '8px 16px', borderLeft: `1px solid ${LINE}`, display: 'flex', alignItems: 'center' }}>
           <BarcodeSvg value={sale.invoice_no} height={26} />
         </div>
       </div>
 
       {(sale.customer_name || sale.customer_phone) && (
-        <div style={{ marginTop: '10px' }}>
+        <div style={{ marginTop: '18px', padding: '0 4px' }}>
           <div style={label}>Billed to</div>
           <div style={{ fontWeight: 600 }}>{sale.customer_name}{sale.customer_name && sale.customer_phone ? ' · ' : ''}{sale.customer_phone}</div>
         </div>
       )}
 
-      <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '12px' }}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '22px' }}>
         <thead>
           <tr>
             <th style={{ ...th, textAlign: 'center', borderRadius: '4px 0 0 0' }}>#</th>
@@ -218,7 +218,7 @@ function A4Doc({ d }: { d: Doc }) {
         </tbody>
       </table>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '18px', marginTop: '14px', alignItems: 'flex-start' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '28px', marginTop: '24px', alignItems: 'flex-start' }}>
         <div style={{ flex: 1 }}>
           {regular ? (
             <>
@@ -227,17 +227,17 @@ function A4Doc({ d }: { d: Doc }) {
                 <thead>
                   <tr>
                     {['GST %', 'Taxable', ...(sale.is_igst ? ['IGST'] : ['CGST', 'SGST']), 'Total tax'].map((h, k) => (
-                      <th key={h} style={{ ...exact, background: SOFT, color: MUTED, padding: '4px 6px', fontWeight: 600, textAlign: k === 0 ? 'left' : 'right' }}>{h}</th>
+                      <th key={h} style={{ ...exact, background: SOFT, color: MUTED, padding: '7px 10px', fontWeight: 600, textAlign: k === 0 ? 'left' : 'right' }}>{h}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {sum.map((g, k) => (
                     <tr key={k}>
-                      <td style={{ ...td, textAlign: 'left', padding: '4px 6px' }}>{g.rate}%</td>
-                      <td style={{ ...td, padding: '4px 6px' }}>{formatINR(g.taxable)}</td>
-                      {sale.is_igst ? <td style={{ ...td, padding: '4px 6px' }}>{formatINR(g.igst)}</td> : <><td style={{ ...td, padding: '4px 6px' }}>{formatINR(g.cgst)}</td><td style={{ ...td, padding: '4px 6px' }}>{formatINR(g.sgst)}</td></>}
-                      <td style={{ ...td, padding: '4px 6px' }}>{formatINR(g.gst)}</td>
+                      <td style={{ ...td, textAlign: 'left', padding: '7px 10px' }}>{g.rate}%</td>
+                      <td style={{ ...td, padding: '7px 10px' }}>{formatINR(g.taxable)}</td>
+                      {sale.is_igst ? <td style={{ ...td, padding: '7px 10px' }}>{formatINR(g.igst)}</td> : <><td style={{ ...td, padding: '7px 10px' }}>{formatINR(g.cgst)}</td><td style={{ ...td, padding: '7px 10px' }}>{formatINR(g.sgst)}</td></>}
+                      <td style={{ ...td, padding: '7px 10px' }}>{formatINR(g.gst)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -261,14 +261,14 @@ function A4Doc({ d }: { d: Doc }) {
           {regular && (sale.is_igst
             ? sRow('IGST', formatINR(sale.igst_total_paise))
             : <>{sRow('CGST', formatINR(sale.cgst_total_paise))}{sRow('SGST', formatINR(sale.sgst_total_paise))}</>)}
-          <div style={{ ...exact, display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: INK, color: '#fff', borderRadius: '4px', marginTop: '6px', padding: '8px 10px', fontWeight: 700, fontSize: '15px' }}>
+          <div style={{ ...exact, display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: INK, color: '#fff', borderRadius: '4px', marginTop: '10px', padding: '13px 16px', fontWeight: 700, fontSize: '15px' }}>
             <span>Total</span><span>{formatINR(sale.total_paise)}</span>
           </div>
           {regular && <div style={{ fontSize: '10px', color: MUTED, marginTop: '3px', textAlign: 'right' }}>Prices include GST.</div>}
         </div>
       </div>
 
-      <div style={{ marginTop: '22px', paddingTop: '8px', borderTop: `1px solid ${LINE}`, textAlign: 'center', color: MUTED, fontSize: '11px' }}>
+      <div style={{ marginTop: '36px', paddingTop: '14px', borderTop: `1px solid ${LINE}`, textAlign: 'center', color: MUTED, fontSize: '11px' }}>
         {d.footer || 'Thank you for shopping with us.'}
       </div>
     </div>
@@ -314,8 +314,21 @@ export default function InvoicePrint({ saleId, onClose }: { saleId: string; onCl
     ].join('\n')
   }
 
+  // "Save as PDF": opens the print window on the A4 invoice, named after the invoice number.
+  // In that window choose "Save as PDF" as the printer.
+  const savePdf = () => {
+    if (!data) return
+    setMode('a4')
+    setTimeout(() => {
+      const old = document.title
+      document.title = data.sale.invoice_no
+      window.print()
+      document.title = old
+    }, 80)
+  }
+
   const pageRule =
-    mode === 'thermal' ? '@media print { @page { size: 80mm auto; margin: 0; } }' : '@media print { @page { size: A4; margin: 10mm; } }'
+    mode === 'thermal' ? '@media print { @page { size: 80mm auto; margin: 0; } }' : '@media print { @page { size: A4; margin: 15mm; } }'
 
   return (
     <>
@@ -332,6 +345,7 @@ export default function InvoicePrint({ saleId, onClose }: { saleId: string; onCl
                 </select>
               </Field>
               <button onClick={() => window.print()} className="rounded bg-gray-900 px-4 py-2 text-white">Print</button>
+              <button onClick={savePdf} className="rounded border border-gray-900 px-4 py-2">Save as PDF</button>
               <a
                 href={whatsappLink(doc.sale.customer_phone, shareText())}
                 target="_blank"
@@ -342,12 +356,12 @@ export default function InvoicePrint({ saleId, onClose }: { saleId: string; onCl
               </a>
             </div>
             <p className="text-xs text-gray-500">
-              WhatsApp opens with the bill summary filled in. To send the full invoice, choose "Save as PDF" in the print window and attach it.
+              WhatsApp opens with the bill summary filled in. To send the full invoice, press "Save as PDF", choose "Save as PDF" as the printer in the window that opens, and attach the file.
               For the roll printer set Margins to None and Scale to 100%.
             </p>
             <div className="overflow-x-auto rounded border bg-gray-100 p-3">
               <div className="inline-block bg-white shadow">
-                {mode === 'thermal' ? <ThermalDoc d={doc} /> : <A4Doc d={doc} />}
+                {mode === 'thermal' ? <ThermalDoc d={doc} /> : <div style={{ padding: '15mm' }}><A4Doc d={doc} /></div>}
               </div>
             </div>
           </div>
