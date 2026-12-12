@@ -26,6 +26,8 @@ const todayIST = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/
 export default function Bills() {
   const { role } = useAuth()
   const [date, setDate] = useState(todayIST())
+  const [view, setView] = useState<'day' | 'month'>('day')
+  const [month, setMonth] = useState(todayIST().slice(0, 7)) // YYYY-MM
   const [sales, setSales] = useState<Sale[]>([])
   const [error, setError] = useState('')
   const [open, setOpen] = useState<string | null>(null)
@@ -42,18 +44,33 @@ export default function Bills() {
   const scanRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
-    const from = new Date(`${date}T00:00:00+05:30`)
-    const to = new Date(from.getTime() + 86400000)
-    const { data, error: e } = await supabase
-      .from('sales')
-      .select('id, invoice_no, sale_date, channel, customer_name, customer_phone, total_paise, status, cancel_reason')
-      .gte('sale_date', from.toISOString())
-      .lt('sale_date', to.toISOString())
-      .order('sale_date', { ascending: false })
-      .limit(500)
-    if (e) setError(e.message)
-    else { setError(''); setSales((data ?? []) as Sale[]); loadCns((data ?? []).map((x: { id: string }) => x.id)) }
-  }, [date])
+    let from: Date, to: Date
+    if (view === 'month' && /^\d{4}-\d{2}$/.test(month)) {
+      from = new Date(`${month}-01T00:00:00+05:30`)
+      const y = Number(month.slice(0, 4)), m = Number(month.slice(5, 7))
+      const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
+      to = new Date(`${next}-01T00:00:00+05:30`)
+    } else {
+      from = new Date(`${date}T00:00:00+05:30`)
+      to = new Date(from.getTime() + 86400000)
+    }
+    // read in pages of 1000 (a month can have more bills than one page)
+    const all: Sale[] = []
+    for (let a = 0; a < 5000; a += 1000) {
+      const { data, error: e } = await supabase
+        .from('sales')
+        .select('id, invoice_no, sale_date, channel, customer_name, customer_phone, total_paise, status, cancel_reason')
+        .gte('sale_date', from.toISOString())
+        .lt('sale_date', to.toISOString())
+        .order('sale_date', { ascending: false })
+        .order('id')
+        .range(a, a + 999)
+      if (e) { setError(e.message); return }
+      all.push(...((data ?? []) as Sale[]))
+      if ((data ?? []).length < 1000) break
+    }
+    setError(''); setSales(all); loadCns(all.map((x) => x.id))
+  }, [date, view, month])
 
   // Which of these bills have credit notes (returns)? Used to mark them "Returned" / "Part returned".
   const loadCns = async (ids: string[]) => {
@@ -146,7 +163,15 @@ export default function Bills() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <h1 className="text-2xl font-semibold">Bills</h1>
-        <input type="date" value={date} onChange={(e) => { setDate(e.target.value); clearSearch() }} className={`${inputCls} !w-auto`} />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex overflow-hidden rounded border text-sm">
+            <button onClick={() => { setView('day'); clearSearch() }} className={'px-3 py-1.5 ' + (view === 'day' ? 'bg-gray-900 text-white' : 'bg-white')}>One day</button>
+            <button onClick={() => { setView('month'); clearSearch() }} className={'px-3 py-1.5 ' + (view === 'month' ? 'bg-gray-900 text-white' : 'bg-white')}>One month</button>
+          </div>
+          {view === 'day'
+            ? <input type="date" value={date} onChange={(e) => { setDate(e.target.value); clearSearch() }} className={`${inputCls} !w-auto`} />
+            : <input type="month" value={month} onChange={(e) => { setMonth(e.target.value); clearSearch() }} className={`${inputCls} !w-auto`} />}
+        </div>
       </div>
       <div className="space-y-1">
         <input
@@ -173,7 +198,7 @@ export default function Bills() {
         <table className="w-full text-left text-sm">
           <thead className="bg-gray-50 text-gray-600">
             <tr>
-              <th className="p-2">Invoice</th><th className="p-2">Time</th><th className="p-2">Customer</th>
+              <th className="p-2">Invoice</th><th className="p-2">{view === 'month' || searching ? 'Date' : 'Time'}</th><th className="p-2">Customer</th>
               <th className="p-2">Channel</th><th className="p-2 text-right">Total</th><th className="p-2">Status</th>
             </tr>
           </thead>
@@ -183,7 +208,9 @@ export default function Bills() {
                 <tr key={s.id} onClick={() => toggle(s.id)} className="cursor-pointer border-t hover:bg-gray-50">
                   <td className="p-2 font-medium whitespace-nowrap">{s.invoice_no}</td>
                   <td className="p-2 whitespace-nowrap">
-                    {new Date(s.sale_date).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}
+                    {view === 'month' || searching
+                      ? new Date(s.sale_date).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })
+                      : new Date(s.sale_date).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}
                   </td>
                   <td className="p-2">{s.customer_name || s.customer_phone || '-'}</td>
                   <td className="p-2 capitalize">{s.channel}</td>

@@ -1,5 +1,5 @@
 -- 0017: (1) type your own name for any item on a bill, (2) the owner can set the bill date.
--- Run AFTER 0016. Replaces create_sale (one extra optional argument, p_sale_date).
+-- Run AFTER 0016. Safe to run again (it replaces itself). Replaces create_sale (one extra optional argument, p_sale_date).
 -- Bill date rules: today by default; the owner may pick an earlier day of the CURRENT financial year (1 April onwards), never the future.
 -- The invoice number still counts up in the order bills are SAVED.
 
@@ -103,7 +103,7 @@ begin
   v_invoice := 'S' || v_fy || '-' || lpad(v_no::text, 6, '0');
 
   insert into public.sales(invoice_no, fy, customer_id, customer_name, customer_phone, channel, note,
-                           place_of_supply, is_igst, gst_scheme, seller, created_at)
+                           place_of_supply, is_igst, gst_scheme, seller, sale_date)
   values (v_invoice, v_fy, v_cust, v_cname, nullif(v_phone, ''), p_channel,
           nullif(trim(coalesce(p_note, '')), ''), v_pos, v_inter, s.gst_scheme,
           jsonb_build_object('name', s.shop_name, 'address', s.address, 'phone', s.phone,
