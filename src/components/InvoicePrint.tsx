@@ -30,8 +30,9 @@ type Doc = { sale: Sale; items: Item[]; pays: Pay[]; footer: string; upiId: stri
 type Mode = 'thermal' | 'a4'
 
 const rs = (p: number) => formatINR(p).replace('₹', 'Rs ') // thermal printers often lack the rupee glyph
+// Date only (no time of day): a bill can be dated on an earlier day
 const when = (iso: string) =>
-  new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })
+  new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' })
 const variantText = (i: { size: string; colour: string }) => [i.size, i.colour].filter(Boolean).join(' / ')
 const creditDue = (pays: Pay[]) => pays.filter((p) => p.mode === 'credit').reduce((s, p) => s + p.amount_paise, 0)
 
@@ -92,7 +93,7 @@ function ThermalDoc({ d }: { d: Doc }) {
             `${i.qty} x ${rs(i.unit_price_paise)}${i.line_discount_paise + i.bill_discount_share_paise > 0 ? ` -${rs(i.line_discount_paise + i.bill_discount_share_paise)}` : ''}`,
             rs(i.line_total_paise)
           )}
-          {regular && <div style={{ fontSize: '9px' }}>HSN {i.hsn_code || '-'}  GST {i.gst_rate}%</div>}
+          {regular && <div style={{ fontSize: '9px' }}>GST {i.gst_rate}%</div>}
         </div>
       ))}
       {hr}
@@ -124,120 +125,152 @@ function ThermalDoc({ d }: { d: Doc }) {
 function A4Doc({ d }: { d: Doc }) {
   const { sale, items, pays } = d
   const regular = sale.gst_scheme === 'regular'
-  const sum = taxSummary(withShipping(sale, items))
-  const cell = { border: '1px solid #444', padding: '2px 4px' } as const
-  const num = { ...cell, textAlign: 'right' as const, whiteSpace: 'nowrap' as const }
+  const sum = taxSummary(withShipping(sale, items).map((l) => ({ ...l, hsn_code: '' })))
+  // Viska colours: deep plum, magenta pink, soft blush
+  const INK = '#3b0a3d', MUTED = '#7b6479', LINE = '#ecd9e4', SOFT = '#fcf0f6', PINK = '#d6186e'
+  const exact = { WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' } as const
+  const th = { ...exact, background: INK, color: '#fff', padding: '6px 6px', fontWeight: 600, fontSize: '10.5px', textAlign: 'right' as const, whiteSpace: 'nowrap' as const }
+  const td = { padding: '6px 6px', borderBottom: `1px solid ${LINE}`, textAlign: 'right' as const, whiteSpace: 'nowrap' as const, verticalAlign: 'top' as const }
+  const tdl = { ...td, textAlign: 'left' as const, whiteSpace: 'normal' as const }
   const disc = sale.item_discount_paise + sale.bill_discount_paise
+  const pos = sale.place_of_supply ? `${STATE_NAME[sale.place_of_supply] ?? sale.place_of_supply} (${sale.place_of_supply})` : '-'
+  const label = { fontSize: '9.5px', letterSpacing: '0.06em', textTransform: 'uppercase' as const, color: PINK, marginBottom: '2px' }
+  const sRow = (a: string, b: string) => (
+    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}><span style={{ color: MUTED }}>{a}</span><span>{b}</span></div>
+  )
   return (
-    <div style={{ width: '190mm', boxSizing: 'border-box', fontFamily: 'Arial, sans-serif', fontSize: '12px', lineHeight: 1.35, color: '#000', background: '#fff' }}>
-      <div style={{ textAlign: 'center', fontWeight: 700, fontSize: '16px' }}>{regular ? 'TAX INVOICE' : 'BILL OF SUPPLY'}</div>
-      {sale.status === 'cancelled' && <div style={{ textAlign: 'center', color: '#b00', fontWeight: 700 }}>CANCELLED</div>}
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '8px', gap: '12px' }}>
+    <div style={{ width: '190mm', boxSizing: 'border-box', fontFamily: '"Helvetica Neue", Arial, sans-serif', fontSize: '12px', lineHeight: 1.4, color: INK, background: '#fff' }}>
+      {/* Top: shop on the left, document title on the right */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', paddingBottom: '10px', borderBottom: `3px solid ${PINK}` }}>
         <div>
-          <div style={{ fontWeight: 700, fontSize: '15px' }}>{sale.seller?.name}</div>
-          {sale.seller?.address && <div>{sale.seller.address}</div>}
-          {sale.seller?.phone && <div>Phone: {sale.seller.phone}</div>}
-          {regular && sale.seller?.gstin && <div>GSTIN: <b>{sale.seller.gstin}</b></div>}
-          {sale.seller?.state_code && <div>State: {STATE_NAME[sale.seller.state_code] ?? sale.seller.state_code} ({sale.seller.state_code})</div>}
+          <div style={{ fontWeight: 700, fontSize: '22px', letterSpacing: '0.02em', color: INK }}>{sale.seller?.name}</div>
+          <div style={{ color: MUTED, fontSize: '11px', marginTop: '2px' }}>
+            {sale.seller?.address && <div>{sale.seller.address}</div>}
+            {sale.seller?.phone && <div>Phone: {sale.seller.phone}</div>}
+            {regular && sale.seller?.gstin && <div>GSTIN: <b style={{ color: INK }}>{sale.seller.gstin}</b></div>}
+          </div>
         </div>
         <div style={{ textAlign: 'right' }}>
-          <div>Invoice no: <b>{sale.invoice_no}</b></div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}><BarcodeSvg value={sale.invoice_no} height={22} /></div>
-          <div>Date: {when(sale.sale_date)}</div>
-          {(sale.customer_name || sale.customer_phone) && (
-            <div>Customer: {sale.customer_name} {sale.customer_phone}</div>
-          )}
-          {sale.place_of_supply && <div>Place of supply: {STATE_NAME[sale.place_of_supply] ?? sale.place_of_supply} ({sale.place_of_supply})</div>}
+          <div style={{ fontWeight: 700, fontSize: '18px', letterSpacing: '0.12em', color: PINK }}>{regular ? 'TAX INVOICE' : 'BILL OF SUPPLY'}</div>
+          {sale.status === 'cancelled' && <div style={{ color: '#b91c1c', fontWeight: 700, letterSpacing: '0.1em' }}>CANCELLED</div>}
         </div>
       </div>
 
-      <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '10px' }}>
+      {/* Date, place of supply and invoice number at the top */}
+      <div style={{ ...exact, display: 'flex', background: SOFT, marginTop: '10px', borderRadius: '4px' }}>
+        <div style={{ flex: 1, padding: '8px 10px' }}>
+          <div style={label}>Date</div>
+          <div style={{ fontWeight: 700, fontSize: '13px' }}>{when(sale.sale_date)}</div>
+        </div>
+        <div style={{ flex: 1.6, padding: '8px 10px', borderLeft: `1px solid ${LINE}` }}>
+          <div style={label}>Place of supply</div>
+          <div style={{ fontWeight: 700, fontSize: '13px' }}>{pos}</div>
+        </div>
+        <div style={{ flex: 1.3, padding: '8px 10px', borderLeft: `1px solid ${LINE}` }}>
+          <div style={label}>Invoice no</div>
+          <div style={{ fontWeight: 700, fontSize: '13px' }}>{sale.invoice_no}</div>
+        </div>
+        <div style={{ padding: '6px 10px', borderLeft: `1px solid ${LINE}`, display: 'flex', alignItems: 'center' }}>
+          <BarcodeSvg value={sale.invoice_no} height={26} />
+        </div>
+      </div>
+
+      {(sale.customer_name || sale.customer_phone) && (
+        <div style={{ marginTop: '10px' }}>
+          <div style={label}>Billed to</div>
+          <div style={{ fontWeight: 600 }}>{sale.customer_name}{sale.customer_name && sale.customer_phone ? ' · ' : ''}{sale.customer_phone}</div>
+        </div>
+      )}
+
+      <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '12px' }}>
         <thead>
-          <tr style={{ background: '#eee' }}>
-            <th style={cell}>#</th><th style={{ ...cell, textAlign: 'left' }}>Description</th>
-            {regular && <th style={cell}>HSN</th>}
-            <th style={cell}>Qty</th><th style={cell}>Rate (incl. GST)</th><th style={cell}>Discount</th>
-            {regular && <><th style={cell}>Taxable value</th><th style={cell}>GST %</th><th style={cell}>GST amount</th></>}
-            <th style={cell}>Amount</th>
+          <tr>
+            <th style={{ ...th, textAlign: 'center', borderRadius: '4px 0 0 0' }}>#</th>
+            <th style={{ ...th, textAlign: 'left' }}>Description</th>
+            <th style={th}>Qty</th><th style={th}>Rate{regular ? ' (incl. GST)' : ''}</th><th style={th}>Discount</th>
+            {regular && <><th style={th}>Taxable</th><th style={th}>GST %</th><th style={th}>GST</th></>}
+            <th style={{ ...th, borderRadius: '0 4px 0 0' }}>Amount</th>
           </tr>
         </thead>
         <tbody>
           {items.map((i, k) => (
             <tr key={i.id}>
-              <td style={cell}>{k + 1}</td>
-              <td style={cell}>{i.product_name} {variantText(i)}</td>
-              {regular && <td style={cell}>{i.hsn_code}</td>}
-              <td style={num}>{i.qty}</td>
-              <td style={num}>{formatINR(i.unit_price_paise)}</td>
-              <td style={num}>{formatINR(i.line_discount_paise + i.bill_discount_share_paise)}</td>
-              {regular && <><td style={num}>{formatINR(i.taxable_paise)}</td><td style={num}>{i.gst_rate}%</td><td style={num}>{formatINR(i.gst_paise)}</td></>}
-              <td style={num}>{formatINR(i.line_total_paise)}</td>
+              <td style={{ ...td, textAlign: 'center', color: MUTED }}>{k + 1}</td>
+              <td style={tdl}>{i.product_name}{variantText(i) && <span style={{ color: MUTED }}> · {variantText(i)}</span>}</td>
+              <td style={td}>{i.qty}</td>
+              <td style={td}>{formatINR(i.unit_price_paise)}</td>
+              <td style={td}>{formatINR(i.line_discount_paise + i.bill_discount_share_paise)}</td>
+              {regular && <><td style={td}>{formatINR(i.taxable_paise)}</td><td style={td}>{i.gst_rate}%</td><td style={td}>{formatINR(i.gst_paise)}</td></>}
+              <td style={{ ...td, fontWeight: 600 }}>{formatINR(i.line_total_paise)}</td>
             </tr>
           ))}
           {sale.shipping_paise > 0 && (
             <tr>
-              <td style={cell}>{items.length + 1}</td>
-              <td style={cell}>Shipping charges</td>
-              {regular && <td style={cell}>9965</td>}
-              <td style={num}>1</td>
-              <td style={num}>{formatINR(sale.shipping_paise)}</td>
-              <td style={num}>{formatINR(0)}</td>
-              {regular && <><td style={num}>{formatINR(sale.shipping_taxable_paise)}</td><td style={num}>{sale.shipping_gst_rate}%</td><td style={num}>{formatINR(sale.shipping_gst_paise)}</td></>}
-              <td style={num}>{formatINR(sale.shipping_paise)}</td>
+              <td style={{ ...td, textAlign: 'center', color: MUTED }}>{items.length + 1}</td>
+              <td style={tdl}>Shipping charges</td>
+              <td style={td}>1</td>
+              <td style={td}>{formatINR(sale.shipping_paise)}</td>
+              <td style={td}>{formatINR(0)}</td>
+              {regular && <><td style={td}>{formatINR(sale.shipping_taxable_paise)}</td><td style={td}>{sale.shipping_gst_rate}%</td><td style={td}>{formatINR(sale.shipping_gst_paise)}</td></>}
+              <td style={{ ...td, fontWeight: 600 }}>{formatINR(sale.shipping_paise)}</td>
             </tr>
           )}
         </tbody>
       </table>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '16px', marginTop: '10px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '18px', marginTop: '14px', alignItems: 'flex-start' }}>
         <div style={{ flex: 1 }}>
           {regular ? (
-            <table style={{ borderCollapse: 'collapse', width: '100%' }}>
-              <thead>
-                <tr style={{ background: '#eee' }}>
-                  <th style={cell}>HSN</th><th style={cell}>GST %</th><th style={cell}>Taxable</th>
-                  {sale.is_igst ? <th style={cell}>IGST</th> : <><th style={cell}>CGST</th><th style={cell}>SGST</th></>}
-                  <th style={cell}>Total tax</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sum.map((g, k) => (
-                  <tr key={k}>
-                    <td style={cell}>{g.hsn || '-'}</td><td style={num}>{g.rate}%</td><td style={num}>{formatINR(g.taxable)}</td>
-                    {sale.is_igst ? <td style={num}>{formatINR(g.igst)}</td> : <><td style={num}>{formatINR(g.cgst)}</td><td style={num}>{formatINR(g.sgst)}</td></>}
-                    <td style={num}>{formatINR(g.gst)}</td>
+            <>
+              <div style={label}>Tax summary</div>
+              <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: '11px' }}>
+                <thead>
+                  <tr>
+                    {['GST %', 'Taxable', ...(sale.is_igst ? ['IGST'] : ['CGST', 'SGST']), 'Total tax'].map((h, k) => (
+                      <th key={h} style={{ ...exact, background: SOFT, color: MUTED, padding: '4px 6px', fontWeight: 600, textAlign: k === 0 ? 'left' : 'right' }}>{h}</th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {sum.map((g, k) => (
+                    <tr key={k}>
+                      <td style={{ ...td, textAlign: 'left', padding: '4px 6px' }}>{g.rate}%</td>
+                      <td style={{ ...td, padding: '4px 6px' }}>{formatINR(g.taxable)}</td>
+                      {sale.is_igst ? <td style={{ ...td, padding: '4px 6px' }}>{formatINR(g.igst)}</td> : <><td style={{ ...td, padding: '4px 6px' }}>{formatINR(g.cgst)}</td><td style={{ ...td, padding: '4px 6px' }}>{formatINR(g.sgst)}</td></>}
+                      <td style={{ ...td, padding: '4px 6px' }}>{formatINR(g.gst)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
           ) : (
-            <div>
+            <div style={{ color: MUTED }}>
               {sale.gst_scheme === 'composition'
                 ? 'Composition taxable person, not eligible to collect tax on supplies.'
                 : 'No tax is charged on this bill.'}
             </div>
           )}
-          <div style={{ marginTop: '6px' }}>Paid by: {pays.map((p) => `${p.mode} ${formatINR(p.amount_paise)}`).join(', ')}</div>
+          <div style={{ marginTop: '8px' }}><span style={{ color: MUTED }}>Paid by: </span>{pays.map((p) => `${p.mode} ${formatINR(p.amount_paise)}`).join(', ')}</div>
           <Qr d={d} size={120} />
         </div>
-        <div style={{ minWidth: '60mm' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Subtotal</span><span>{formatINR(sale.subtotal_paise)}</span></div>
-          <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Discount</span><span>- {formatINR(disc)}</span></div>
-          {sale.shipping_paise > 0 && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Shipping</span><span>{formatINR(sale.shipping_paise)}</span></div>}
-          {regular && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Taxable value</span><span>{formatINR(sale.taxable_total_paise)}</span></div>}
+        <div style={{ width: '64mm' }}>
+          {sRow('Subtotal', formatINR(sale.subtotal_paise))}
+          {sRow('Discount', `- ${formatINR(disc)}`)}
+          {sale.shipping_paise > 0 && sRow('Shipping', formatINR(sale.shipping_paise))}
+          {regular && sRow('Taxable value', formatINR(sale.taxable_total_paise))}
           {regular && (sale.is_igst
-            ? <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>IGST</span><span>{formatINR(sale.igst_total_paise)}</span></div>
-            : <>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>CGST</span><span>{formatINR(sale.cgst_total_paise)}</span></div>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>SGST</span><span>{formatINR(sale.sgst_total_paise)}</span></div>
-              </>)}
-          <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #000', marginTop: '3px', paddingTop: '3px', fontWeight: 700, fontSize: '14px' }}>
+            ? sRow('IGST', formatINR(sale.igst_total_paise))
+            : <>{sRow('CGST', formatINR(sale.cgst_total_paise))}{sRow('SGST', formatINR(sale.sgst_total_paise))}</>)}
+          <div style={{ ...exact, display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: INK, color: '#fff', borderRadius: '4px', marginTop: '6px', padding: '8px 10px', fontWeight: 700, fontSize: '15px' }}>
             <span>Total</span><span>{formatINR(sale.total_paise)}</span>
           </div>
-          {regular && <div style={{ fontSize: '10px', color: '#444' }}>Prices include GST.</div>}
+          {regular && <div style={{ fontSize: '10px', color: MUTED, marginTop: '3px', textAlign: 'right' }}>Prices include GST.</div>}
         </div>
       </div>
-      {d.footer && <div style={{ textAlign: 'center', marginTop: '14px' }}>{d.footer}</div>}
+
+      <div style={{ marginTop: '22px', paddingTop: '8px', borderTop: `1px solid ${LINE}`, textAlign: 'center', color: MUTED, fontSize: '11px' }}>
+        {d.footer || 'Thank you for shopping with us.'}
+      </div>
     </div>
   )
 }
